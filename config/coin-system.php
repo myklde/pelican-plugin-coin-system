@@ -2,7 +2,7 @@
 
 return [
     // Immutable defaults. Mutable operational settings live in the coin_settings DB table.
-    'version' => '2.2.4',
+    'version' => '2.2.5',
     'currency' => [
         'name' => 'Coins',
         'symbol' => '🪙',

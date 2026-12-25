@@ -3,7 +3,7 @@
     "id": "coin-system",
     "name": "Coin System",
     "author": "myklde",
-    "version": "2.2.4",
+    "version": "2.2.5",
     "description": "Internal virtual currency, wallet ledger and minute-based server billing for Pelican Panel.",
     "category": "plugin",
     "namespace": "CoinSystem",

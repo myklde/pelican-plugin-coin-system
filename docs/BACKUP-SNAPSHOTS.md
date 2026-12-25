@@ -12,7 +12,6 @@ storage/app/coin-system/snapshots/20261212T024151Z_v1.5.0_lifecycle-audit/
   plugin/                          # complete plugin source directory
   coin-system-src-v1.5.0.zip       # source archive
   coin-tables.sql.gz               # transaction-consistent coin_* dump
-  panel.env                        # panel environment copy (0600)
   manifest.json                    # version, build/Git info, tables, migrations
   README.txt                       # snapshot metadata and restore steps
   CHECKSUMS.sha256                 # SHA-256 for every file
@@ -20,7 +19,9 @@ storage/app/coin-system/snapshots/20261212T024151Z_v1.5.0_lifecycle-audit/
 
 The name contains UTC time, the plugin version and the label. A snapshot never
 overwrites an existing directory; a collision appends a short random suffix.
-The snapshot directory is `0700`; `panel.env` and the dump are `0600`.
+The snapshot directory is `0700`; the dump, source archive, manifest, README and
+`CHECKSUMS.sha256` are `0600`. Sensitive environment files (for example `.env`),
+credentials, tokens and private keys are never copied into snapshots.
 
 ## Create a snapshot
 
@@ -37,11 +38,12 @@ Manual external snapshots remain valid for archiving, for example under
 
 ```bash
 set -e
+umask 077
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 VERSION=$(cd /opt/pelican-panel/plugins/coin-system && php -r '$m=json_decode(file_get_contents("plugin.json"),true); echo $m["version"];')
 DIR="/opt/backup/coin-system/${STAMP}_v${VERSION}_pre-CHANGE"
 mkdir -p "$DIR"
-cp -a /opt/pelican-panel/plugins/coin-system/. "$DIR/plugin/"
+cp -R /opt/pelican-panel/plugins/coin-system/. "$DIR/plugin/"
 tar czf "$DIR/coin-system-src-v${VERSION}.tgz" -C /opt/pelican-panel/plugins coin-system
 mysqldump --single-transaction --quick --no-tablespaces panel \
   coin_wallets coin_ledger_tx coin_ledger_entries coin_billing_state \
@@ -50,9 +52,11 @@ mysqldump --single-transaction --quick --no-tablespaces panel \
   coin_topup_requests coin_claims coin_bonus_grants coin_bonus_usages \
   coin_settings coin_plugin_state coin_audit_log \
   | gzip -9 > "$DIR/coin-tables.sql.gz"
-cp /opt/pelican-panel/.env "$DIR/panel.env"
-chmod -R go-rwx "$DIR"
 ```
+
+`umask 077` creates the external snapshot directory and files with private permissions
+(`0700` directories, `0600` files). Prefer `php artisan coin:snapshot` for normal
+snapshots; it applies Laravel private Storage visibility automatically.
 
 Create a README in an external snapshot with the version, date, reason and restore steps.
 
@@ -64,8 +68,8 @@ sudo -u www-data php artisan coin:snapshot:verify <snapshot-name-or-path>
 ```
 
 The command checks the directory, plugin source, manifest JSON, version match,
-source archive and checksum, gzip dump and `CREATE TABLE coin_` content, panel
-environment permissions and every line of `CHECKSUMS.sha256`.
+source archive and checksum, gzip dump and `CREATE TABLE coin_` content, the
+no-environment-file check and every line of `CHECKSUMS.sha256`.
 
 For an external manual snapshot:
 

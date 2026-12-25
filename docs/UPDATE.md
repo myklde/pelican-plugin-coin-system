@@ -25,7 +25,7 @@ sudo -u www-data php artisan coin:reconcile
 `coin:update` is the recommended wrapper:
 
 1. Verifies that an update is actually available.
-2. Creates a full `coin:snapshot` (plugin source, source ZIP, coin-table dump, `.env`, manifest and checksums).
+2. Creates a full `coin:snapshot` (plugin source, source ZIP, coin-table dump, manifest and checksums; sensitive environment files are excluded).
 3. Calls the official `p:plugin:update` path.
 4. Treats update errors, `not_installed` status and error output as failure even when the official command exits `0`.
 5. Restores the previous plugin code from the snapshot on failure, reinstalls it through the official path, clears caches, restarts the queue and notifies admins.

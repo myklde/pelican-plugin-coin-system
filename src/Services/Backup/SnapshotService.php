@@ -2,8 +2,11 @@
 
 namespace CoinSystem\Services\Backup;
 
+use Illuminate\Contracts\Filesystem\Filesystem as FilesystemContract;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\ExecutableFinder;
@@ -16,16 +19,28 @@ class SnapshotService
 
     /**
      * Create a versioned, self-verifying snapshot containing plugin source,
-     * a source archive, a coin-table dump, panel environment, manifest and
-     * checksums.
+     * a source archive, a coin-table dump, manifest and checksums.
+     *
+     * Sensitive environment files, credentials and private keys are excluded.
      *
      * @return array{path: string, manifest: array<string, mixed>}
      */
     public function create(string $label = 'manual'): array
     {
+        $pluginPath = plugin_path('coin-system');
+        $pluginManifest = $pluginPath . '/plugin.json';
+
+        if (! is_file($pluginManifest)) {
+            throw new RuntimeException('Plugin manifest not found at ' . $pluginManifest);
+        }
+
         $version = $this->pluginVersion();
+        $versionBefore = $version;
+        $this->guardDisk($pluginPath);
+
         $root = $this->root();
         File::ensureDirectoryExists($root, 0700);
+        $this->privateDisk(dirname($root))->setVisibility(basename($root), 'private');
 
         $safeLabel = Str::slug($label) ?: 'manual';
         $name = now('UTC')->format('Ymd\THis\Z') . '_v' . $version . '_' . $safeLabel;
@@ -36,21 +51,14 @@ class SnapshotService
         }
 
         $tmp = $path . '.tmp';
-        File::deleteDirectory($tmp);
-        File::ensureDirectoryExists($tmp, 0700);
-
-        $pluginPath = plugin_path('coin-system');
-        $pluginManifest = $pluginPath . '/plugin.json';
-
-        if (! is_file($pluginManifest)) {
-            throw new RuntimeException('Plugin manifest not found at ' . $pluginManifest);
+        if (File::exists($tmp) && ! File::deleteDirectory($tmp)) {
+            throw new RuntimeException('Could not remove stale snapshot temporary directory.');
         }
-
-        $versionBefore = $this->pluginVersion();
-        $this->guardDisk($pluginPath);
+        File::ensureDirectoryExists($tmp, 0700);
+        $tmpDisk = $this->privateDisk($tmp);
 
         try {
-            File::copyDirectory($pluginPath, $tmp . '/plugin');
+            $this->copyPluginSource($pluginPath, $tmp . '/plugin');
             $versionAfter = $this->pluginVersion();
 
             if ($versionBefore !== $versionAfter) {
@@ -59,6 +67,7 @@ class SnapshotService
 
             $sourceZip = $tmp . '/coin-system-src-v' . $version . '.zip';
             $this->zipDirectory($pluginPath, $sourceZip);
+            $tmpDisk->setVisibility(basename($sourceZip), 'private');
 
             $backup = $this->databaseBackup->backup('snapshot:' . $safeLabel, $version);
             $dumpName = null;
@@ -71,17 +80,18 @@ class SnapshotService
                     throw new RuntimeException('Database backup file not found after creation.');
                 }
 
-                File::copy($sourceDump, $tmp . '/coin-tables.sql.gz');
-                chmod($tmp . '/coin-tables.sql.gz', 0600);
+                $dumpPath = $tmp . '/coin-tables.sql.gz';
+                if (! File::copy($sourceDump, $dumpPath)) {
+                    throw new RuntimeException('Could not copy database dump into snapshot.');
+                }
+                $tmpDisk->setVisibility('coin-tables.sql.gz', 'private');
                 $dumpName = 'coin-tables.sql.gz';
-                $dumpHash = hash_file('sha256', $tmp . '/coin-tables.sql.gz');
-                $dumpBytes = filesize($tmp . '/coin-tables.sql.gz') ?: 0;
-            }
+                $dumpHash = hash_file('sha256', $dumpPath);
+                $dumpBytes = filesize($dumpPath) ?: 0;
 
-            $envSource = base_path('.env');
-            if (is_file($envSource)) {
-                File::copy($envSource, $tmp . '/panel.env');
-                chmod($tmp . '/panel.env', 0600);
+                if ($dumpHash === false) {
+                    throw new RuntimeException('Could not checksum database dump.');
+                }
             }
 
             $build = $this->buildInfo();
@@ -106,11 +116,11 @@ class SnapshotService
                 'tables' => $this->tableSummary(),
                 'counts_note' => 'Counts are captured after the transaction-consistent dump. Live writes after the dump can change the database, so the dump checksum and financial sums are the authoritative restore evidence.',
                 'migrations' => $this->pluginMigrations(),
-                'env_file' => is_file($tmp . '/panel.env') ? 'panel.env' : null,
+                'env_file' => null,
             ];
 
-            File::put($tmp . '/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
-            File::put($tmp . '/README.txt', $this->readme($manifest));
+            $tmpDisk->put('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", ['visibility' => 'private']);
+            $tmpDisk->put('README.txt', $this->readme($manifest), ['visibility' => 'private']);
             $this->writeChecksums($tmp);
             $verification = $this->verify($tmp);
 
@@ -126,11 +136,13 @@ class SnapshotService
                 throw new RuntimeException('Could not move snapshot into its final directory.');
             }
 
-            chmod($path, 0700);
+            $this->privateDisk($root)->setVisibility(basename($path), 'private');
 
             return ['path' => $path, 'manifest' => $manifest];
         } catch (\Throwable $exception) {
-            File::deleteDirectory($tmp);
+            if (File::exists($tmp) && ! File::deleteDirectory($tmp)) {
+                Log::warning('Coin snapshot cleanup could not remove temporary directory: ' . basename($tmp));
+            }
 
             throw $exception instanceof RuntimeException ? $exception : new RuntimeException($exception->getMessage(), 0, $exception);
         }
@@ -185,6 +197,8 @@ class SnapshotService
                 $envPath = $path . '/' . $manifest['env_file'];
                 $add('Panel environment copy exists', is_file($envPath));
                 $add('Panel environment is private', is_file($envPath) && (fileperms($envPath) & 0777) <= 0600);
+            } else {
+                $add('No environment file included', ! is_file($path . '/.env') && ! is_file($path . '/panel.env') && ! is_file($path . '/plugin/.env') && ! is_file($path . '/plugin/panel.env'));
             }
         }
 
@@ -234,7 +248,7 @@ class SnapshotService
     private function guardDisk(string $pluginPath): void
     {
         $sourceBytes = 0;
-        foreach (File::allFiles($pluginPath) as $file) {
+        foreach (File::allFiles($pluginPath, true) as $file) {
             $sourceBytes += $file->getSize();
         }
 
@@ -246,6 +260,66 @@ class SnapshotService
         }
     }
 
+    private function copyPluginSource(string $source, string $destination): void
+    {
+        if (! File::isDirectory($source)) {
+            throw new RuntimeException('Plugin directory not found: ' . $source);
+        }
+
+        File::ensureDirectoryExists($destination, 0700);
+
+        foreach (File::allFiles($source, true) as $file) {
+            $relative = str_replace('\\', '/', $file->getRelativePathname());
+            if ($this->excludedRelativePath($relative)) {
+                continue;
+            }
+
+            $target = $destination . '/' . $relative;
+            File::ensureDirectoryExists(dirname($target), 0700);
+
+            if (! File::copy($file->getPathname(), $target)) {
+                throw new RuntimeException('Could not copy plugin file into snapshot: ' . $relative);
+            }
+        }
+    }
+
+    private function excludedRelativePath(string $relative): bool
+    {
+        $relative = ltrim(str_replace('\\', '/', $relative), '/');
+        if ($relative === '') {
+            return true;
+        }
+
+        $parts = explode('/', $relative);
+        foreach ($parts as $part) {
+            if ($part === '' || str_starts_with($part, '.')) {
+                return true;
+            }
+
+            $lowerPart = strtolower($part);
+            if (in_array($lowerPart, ['vendor', 'node_modules'], true)) {
+                return true;
+            }
+        }
+
+        $base = strtolower((string) end($parts));
+        if (in_array($base, ['auth.json', 'credentials.json', 'secrets.json', 'composer-auth.json'], true)) {
+            return true;
+        }
+
+        if (preg_match('/^(id_rsa|id_dsa|id_ecdsa|id_ed25519)(\.|$)/', $base) === 1) {
+            return true;
+        }
+
+        foreach (['.pem', '.key', '.p12', '.pfx', '.ppk', '.jks', '.keystore', '.kdbx'] as $suffix) {
+            if (str_ends_with($base, $suffix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function zipDirectory(string $source, string $target): void
     {
         $zip = new ZipArchive();
@@ -253,9 +327,9 @@ class SnapshotService
             throw new RuntimeException('Could not create source archive.');
         }
 
-        foreach (File::allFiles($source) as $file) {
+        foreach (File::allFiles($source, true) as $file) {
             $relative = str_replace('\\', '/', $file->getRelativePathname());
-            if (Str::startsWith($relative, ['.git/', 'vendor/', 'node_modules/'])) {
+            if ($this->excludedRelativePath($relative)) {
                 continue;
             }
             $zip->addFile($file->getPathname(), 'coin-system/' . $relative);
@@ -333,17 +407,24 @@ class SnapshotService
     private function writeChecksums(string $directory): void
     {
         $lines = [];
-        foreach (File::allFiles($directory) as $file) {
+        foreach (File::allFiles($directory, true) as $file) {
             $relative = str_replace('\\', '/', $file->getRelativePathname());
             if ($relative === 'CHECKSUMS.sha256') {
                 continue;
             }
-            $lines[] = hash_file('sha256', $file->getPathname()) . '  ' . $relative;
+            $hash = hash_file('sha256', $file->getPathname());
+            if ($hash === false) {
+                throw new RuntimeException('Could not checksum snapshot file: ' . $relative);
+            }
+            $lines[] = $hash . '  ' . $relative;
         }
 
         sort($lines);
-        File::put($directory . '/CHECKSUMS.sha256', implode("\n", $lines) . "\n");
-        chmod($directory . '/CHECKSUMS.sha256', 0600);
+        $this->privateDisk($directory)->put(
+            'CHECKSUMS.sha256',
+            implode("\n", $lines) . "\n",
+            ['visibility' => 'private']
+        );
     }
 
     /** @return array{ok: bool, detail: string} */
@@ -440,12 +521,13 @@ Git tag: {$manifest['git_tag']}
 Built at: {$manifest['built_at']}
 
 Contents:
-- plugin/                  complete plugin directory
+- plugin/                  complete plugin directory (sensitive files excluded)
 - coin-system-src-v{$version}.zip
 - {$dump}
-- panel.env                panel environment (0700 snapshot / 0600 file)
 - manifest.json
 - CHECKSUMS.sha256
+
+Sensitive environment files (for example .env), credentials, tokens and private keys are intentionally never copied into snapshots.
 
 Verify:
   php artisan coin:snapshot:verify "{path}"
@@ -467,5 +549,19 @@ Restore data (last resort only):
 
 Do not overwrite this snapshot. Do not store it inside plugins/coin-system.
 TXT;
+    }
+
+    private function privateDisk(string $root): FilesystemContract
+    {
+        return Storage::build([
+            'driver' => 'local',
+            'root' => $root,
+            'visibility' => 'private',
+            'throw' => true,
+            'permissions' => [
+                'file' => ['public' => 0644, 'private' => 0600],
+                'dir' => ['public' => 0755, 'private' => 0700],
+            ],
+        ]);
     }
 }

@@ -3,7 +3,7 @@
 ## Before a larger change
 
 - Create and verify a full snapshot: `php artisan coin:snapshot --label=pre-change --verify`.
-- The snapshot includes source, source ZIP, panel `.env`, migrations and a gzip-tested coin-table dump.
+- The snapshot includes source, source ZIP, migrations and a gzip-tested coin-table dump; sensitive environment files are excluded.
 - Verify with `php artisan coin:snapshot:verify <snapshot-name-or-path>`.
 - Record a git snapshot tag and do not overwrite older snapshots. See [BACKUP-SNAPSHOTS.md](BACKUP-SNAPSHOTS.md).
 

@@ -27,7 +27,7 @@ mysqldump --single-transaction panel | gzip > /opt/backup/panel-before-coin.sql.
 ## Installation via the UI
 
 1. Open **Admin → Plugins → Import**.
-2. Select `coin-system-2.2.4.zip`.
+2. Select `coin-system-2.2.5.zip`.
 3. After the upload, click **Install**.
 4. Watch the queue worker; installation runs in the background.
 5. The plugin must appear as `enabled`.
@@ -35,7 +35,7 @@ mysqldump --single-transaction panel | gzip > /opt/backup/panel-before-coin.sql.
 ## Manual installation
 
 ```bash
-unzip coin-system-2.2.4.zip -d /opt/pelican-panel/plugins/coin-system
+unzip coin-system-2.2.5.zip -d /opt/pelican-panel/plugins/coin-system
 chown -R www-data:www-data /opt/pelican-panel/plugins/coin-system
 cd /opt/pelican-panel
 php artisan p:plugin:install coin-system

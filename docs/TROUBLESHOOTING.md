@@ -39,11 +39,10 @@ This is intentional: an unknown runtime state is never guessed as "running" or "
 - Check `storage/logs/laravel-*.log` for `fopen(...storage/framework/cache/data/...)`.
 - The cache directory tree must be owned by `www-data:www-data`.
 - Run panel Artisan commands as `www-data`, never as root.
-- Repair with:
-  `chown -R www-data:www-data storage bootstrap/cache`,
-  `find storage/framework storage/logs bootstrap/cache -type d -exec chmod 775 {} \;`,
-  `find storage/framework storage/logs bootstrap/cache -type f -exec chmod 664 {} \;`,
-  then `php artisan cache:clear`, `php artisan view:clear`, `php artisan queue:restart` as `www-data`.
+- Repair ownership with `chown -R www-data:www-data storage bootstrap/cache`, then run
+  `php artisan optimize:clear`, `php artisan view:clear`, and `php artisan queue:restart` as `www-data`.
+  Laravel recreates runtime cache, session, view and log directories under that ownership; keep them
+  private to the panel user.
 - A plugin page must start with `<x-filament-panels::page>`. A `<style>` or include before that root also makes
   `wire:click` buttons inert.
 

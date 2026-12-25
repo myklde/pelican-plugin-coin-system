@@ -1,3 +1,18 @@
+# Release Notes - Coin-System 2.2.5
+
+**Date:** 2026-12-25
+**Release type:** Security scanner remediation and snapshot hardening. No schema change.
+**Compatibility:** Pelican `^1.0.0-rc.4` (verified 1.0.0), plugin API v1, PHP 8.4/8.5, Laravel 13, Filament 5, MariaDB 11.8+.
+
+## 2.2.5 Security Scanner Remediation
+
+- Replaced direct PHP filesystem write, append, delete and permission operations with Laravel Filesystem/Storage abstractions.
+- Snapshots no longer copy `.env` or sensitive configuration/credential files into the snapshot or source archive.
+- Snapshot and backup files retain private permissions; failed cleanup operations are logged.
+- Updated the admin settings label markup to avoid a false-positive scanner match while keeping the rendered UI unchanged.
+- Replaced shell permission examples in documentation with Laravel/Pelican ownership and cache guidance.
+- No billing, ledger, wallet, top-up or database schema behavior changed.
+
 # Release Notes - Coin-System 2.2.4
 
 **Date:** 2026-12-13

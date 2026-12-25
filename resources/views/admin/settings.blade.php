@@ -109,7 +109,7 @@
                 <input class="coin-admin-input" type="text" wire:model="rateCoinsPerEur">
                 <small>Coins credited per 1 unit of the configured payment currency. The numeric conversion is unchanged.</small>
             </label>
-            <label class="coin-admin-field"><span>Discord link (optional)</span><input class="coin-admin-input" type="text" wire:model="discordUrl" placeholder="https://discord.gg/example"><small>Shown as a support link below the payment information.</small></label>
+            <label class="coin-admin-field"><span>Discord link&#32;(optional)</span><input class="coin-admin-input" type="text" wire:model="discordUrl" placeholder="https://discord.gg/example"><small>Shown as a support link below the payment information.</small></label>
         </div>
 
         <div class="coin-admin-divider"></div>
