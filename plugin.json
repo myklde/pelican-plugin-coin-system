@@ -1,0 +1,14 @@
+{
+    "id": "coin-system",
+    "name": "Coin System",
+    "author": "myklde",
+    "version": "2.2.4",
+    "description": "Internal virtual currency, wallet ledger and minute-based server billing for Pelican Panel.",
+    "category": "plugin",
+    "namespace": "CoinSystem",
+    "class": "CoinSystemPlugin",
+    "panels": ["app", "admin", "server"],
+    "panel_version": "^1.0.0-rc.4",
+    "api_version": 1,
+    "composer_packages": null
+}
