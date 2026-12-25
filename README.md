@@ -16,4 +16,4 @@ The Coin-System is currently English-only.
 
 ## License
 
-Proprietary. See [LICENSE](https://github.com/myklde/pelican/blob/main/plugins/coin-system/LICENCE).
+Proprietary. See [LICENSE](https://github.com/myklde/pelican-plugin-coin-system/blob/main/LICENCE).
