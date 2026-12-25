@@ -2,7 +2,7 @@
 
 Coin-System is a Pelican Panel plugin that gives panel users an internal virtual currency with wallets, an immutable transaction ledger, and minute-based server billing based on actual resource usage.
 
-## Features
+## Features 
 
 - Wallet balances and complete transaction history
 - Per-minute billing from actual CPU, RAM, and storage usage
