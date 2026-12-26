@@ -137,16 +137,6 @@ final class BackupFileSecurity
         );
     }
 
-    /** @param resource $stream */
-    public static function writePrivateStream(string $path, $stream, string $label = 'file'): void
-    {
-        self::writePrivateAtomically(
-            $path,
-            $label,
-            static fn (FilesystemAdapter $disk, string $temporaryName): bool => $disk->writeStream($temporaryName, $stream, ['visibility' => 'private'])
-        );
-    }
-
     public static function movePrivateFile(string $source, string $target, string $label = 'file'): void
     {
         if (dirname($source) !== dirname($target)) {
@@ -178,39 +168,6 @@ final class BackupFileSecurity
         }
 
         self::restrictFile($target, $label);
-    }
-
-    public static function readPrivateFile(string $path): string
-    {
-        if (! File::isFile($path)) {
-            throw new RuntimeException('Could not read ' . basename($path) . '.');
-        }
-
-        $disk = self::localDisk(dirname($path), 'private');
-        $contents = $disk->get(basename($path));
-
-        if (! is_string($contents)) {
-            throw new RuntimeException('Could not read ' . basename($path) . '.');
-        }
-
-        return $contents;
-    }
-
-    /** @return resource */
-    public static function readPrivateStream(string $path)
-    {
-        if (! File::isFile($path)) {
-            throw new RuntimeException('Could not open ' . basename($path) . '.');
-        }
-
-        $disk = self::localDisk(dirname($path), 'private');
-        $stream = $disk->readStream(basename($path));
-
-        if (! is_resource($stream)) {
-            throw new RuntimeException('Could not open ' . basename($path) . '.');
-        }
-
-        return $stream;
     }
 
     public static function removeFile(string $path, string $label = 'temporary file'): bool

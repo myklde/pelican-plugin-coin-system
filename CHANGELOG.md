@@ -2,6 +2,15 @@
 
 All notable changes to Coin-System are documented in this file.
 
+## 2.2.14 - 2026-12-26
+
+Marketplace compliance fix for backup streaming.
+
+### Changed
+- Replaced direct `fwrite()` streaming in `DatabaseBackupService` with chunked Laravel `File::append()` and zlib chunk compression for gzip archives.
+- Preserved streaming memory efficiency, gzip compression, checksums, atomic private temporary handling, cleanup, retention and backup/snapshot behavior.
+- Added compliance-scan coverage for `fwrite`, `fputs` and `gzwrite`; no other functional behavior changed.
+
 ## 2.2.13 - 2026-12-26
 
 Version carryover release.

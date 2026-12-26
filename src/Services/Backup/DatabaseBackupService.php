@@ -27,7 +27,6 @@ class DatabaseBackupService
         $path = null;
         $defaultsFile = null;
         $tmpDump = null;
-        $outputStream = null;
 
         try {
             $tables = $this->coinTables();
@@ -70,21 +69,26 @@ class DatabaseBackupService
 
             $tmpDump = $tmpDir . DIRECTORY_SEPARATOR . 'coin-dump-' . bin2hex(random_bytes(8)) . '.sql';
             $this->restrictDirectory($tmpDir, 'temporary backup directory');
+            $this->writePrivateFile($tmpDump, '', 'temporary database dump');
 
             [$defaultsFile, $args] = $this->buildCommand($tables, $tmpDump);
 
             $process = new Process($args);
             $process->setTimeout(600);
             $stderr = '';
-            $outputStream = fopen('php://temp/maxmemory:2097152', 'w+b');
+            $marker = 'CREATE TABLE `coin_';
+            $markerTail = '';
+            $sawCoinTable = false;
 
-            if ($outputStream === false) {
-                throw new RuntimeException('Could not create a temporary dump stream.');
-            }
-
-            $process->run(function (string $type, string $buffer) use ($outputStream, &$stderr): void {
+            $process->run(function (string $type, string $buffer) use ($tmpDump, &$stderr, &$markerTail, &$sawCoinTable, $marker): void {
                 if ($type === Process::OUT) {
-                    if (fwrite($outputStream, $buffer) === false) {
+                    $window = $markerTail . $buffer;
+                    if (str_contains($window, $marker)) {
+                        $sawCoinTable = true;
+                    }
+                    $markerTail = substr($window, -strlen($marker));
+
+                    if (File::append($tmpDump, $buffer) === false) {
                         throw new RuntimeException('Could not write database dump output to temporary file.');
                     }
                 } else {
@@ -92,31 +96,24 @@ class DatabaseBackupService
                 }
             });
 
-            $dumpBytes = ftell($outputStream);
+            $dumpBytes = File::size($tmpDump);
 
-            if (! $process->isSuccessful() || $dumpBytes === false || $dumpBytes === 0) {
+            if (! $process->isSuccessful() || $dumpBytes <= 0) {
                 throw new RuntimeException('Database dump failed (exit ' . $process->getExitCode() . '): ' . mb_substr(trim($stderr), 0, 500));
             }
 
-            if (! rewind($outputStream)) {
-                throw new RuntimeException('Could not prepare temporary database dump for storage.');
-            }
+            $this->restrictFile($tmpDump, 'temporary database dump');
 
-            $this->writePrivateStream($tmpDump, $outputStream, 'temporary database dump');
-            fclose($outputStream);
-            $outputStream = null;
-
-            $contents = $this->readPrivateFile($tmpDump);
-            if (! str_contains($contents, 'CREATE TABLE `coin_')) {
+            if (! $sawCoinTable) {
                 throw new RuntimeException('Dump does not contain coin tables.');
             }
 
             $this->gzip($tmpDump, $path);
 
-            $bytes = filesize($path);
-            $sha = hash_file('sha256', $path);
+            $bytes = File::size($path);
+            $sha = File::hash($path, 'sha256');
 
-            if ($bytes === false || $sha === false) {
+            if ($sha === false) {
                 throw new RuntimeException('Could not read completed backup file.');
             }
 
@@ -160,10 +157,6 @@ class DatabaseBackupService
 
             throw $exception instanceof RuntimeException ? $exception : new RuntimeException($error, 0, $exception);
         } finally {
-            if (is_resource($outputStream)) {
-                fclose($outputStream);
-            }
-
             if ($defaultsFile !== null) {
                 $this->deleteTemporaryFile($defaultsFile, 'temporary database credentials file');
             }
@@ -205,23 +198,6 @@ class DatabaseBackupService
     protected function writePrivateFile(string $path, string $contents, string $label = 'file'): void
     {
         BackupFileSecurity::writePrivateFile($path, $contents, $label);
-    }
-
-    /** @param resource $stream */
-    protected function writePrivateStream(string $path, $stream, string $label = 'file'): void
-    {
-        BackupFileSecurity::writePrivateStream($path, $stream, $label);
-    }
-
-    protected function readPrivateFile(string $path): string
-    {
-        return BackupFileSecurity::readPrivateFile($path);
-    }
-
-    /** @return resource */
-    protected function readPrivateStream(string $path)
-    {
-        return BackupFileSecurity::readPrivateStream($path);
     }
 
     protected function movePrivateFile(string $source, string $target, string $label = 'file'): void
@@ -290,33 +266,39 @@ class DatabaseBackupService
             $this->writePrivateFile($temporaryTarget, '', 'temporary backup archive');
             $this->restrictFile($temporaryTarget, 'temporary backup archive');
 
-            $in = $this->readPrivateStream($source);
-            $out = gzopen($temporaryTarget, 'wb9');
+            $context = deflate_init(ZLIB_ENCODING_GZIP, ['level' => 9]);
 
-            if (! $out) {
-                fclose($in);
-
-                throw new RuntimeException('Could not open backup streams.');
+            if ($context === false) {
+                throw new RuntimeException('Could not initialize compressed backup stream.');
             }
 
-            try {
-                while (! feof($in)) {
-                    $chunk = fread($in, 1024 * 1024);
-                    if ($chunk === false) {
-                        throw new RuntimeException('Could not read temporary database dump.');
-                    }
-                    if ($chunk === '') {
-                        continue;
-                    }
-                    if (gzwrite($out, $chunk) === false) {
-                        throw new RuntimeException('Could not write compressed backup file.');
-                    }
+            $appendCompressed = function (string $data) use ($temporaryTarget): void {
+                if ($data === '') {
+                    return;
                 }
-            } finally {
-                fclose($in);
-                gzclose($out);
+
+                if (File::append($temporaryTarget, $data) === false) {
+                    throw new RuntimeException('Could not write compressed backup file.');
+                }
+            };
+
+            foreach (File::lines($source) as $line) {
+                $compressed = deflate_add($context, $line . "\n", ZLIB_NO_FLUSH);
+
+                if ($compressed === false) {
+                    throw new RuntimeException('Could not compress temporary database dump.');
+                }
+
+                $appendCompressed($compressed);
             }
 
+            $final = deflate_add($context, '', ZLIB_FINISH);
+
+            if ($final === false) {
+                throw new RuntimeException('Could not finish compressed backup file.');
+            }
+
+            $appendCompressed($final);
             $this->restrictFile($temporaryTarget, 'temporary backup archive');
 
             if (File::exists($target)) {
