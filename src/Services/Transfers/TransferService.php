@@ -27,10 +27,6 @@ class TransferService
 
     public function transfer(User $sender, User $recipient, int $amount, ?string $note = null, ?string $idempotencyKey = null): Transfer
     {
-        if (! $this->settings->bool('billing.enabled', true)) {
-            throw new \RuntimeException('The coin system is currently disabled.');
-        }
-
         if (! $this->settings->bool('transfers.enabled', true)) {
             throw new \RuntimeException('Transfers are globally disabled.');
         }

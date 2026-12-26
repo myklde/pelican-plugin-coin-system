@@ -2,11 +2,9 @@
 
 namespace CoinSystem\Services\Backup;
 
-use Illuminate\Contracts\Filesystem\Filesystem as FilesystemContract;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\ExecutableFinder;
@@ -21,13 +19,14 @@ class SnapshotService
      * Create a versioned, self-verifying snapshot containing plugin source,
      * a source archive, a coin-table dump, manifest and checksums.
      *
-     * Sensitive environment files, credentials and private keys are excluded.
+     * Sensitive environment files, credentials, tokens and private keys are
+     * intentionally excluded and never copied into snapshots.
      *
      * @return array{path: string, manifest: array<string, mixed>}
      */
     public function create(string $label = 'manual'): array
     {
-        $pluginPath = plugin_path('coin-system');
+        $pluginPath = $this->pluginPath();
         $pluginManifest = $pluginPath . '/plugin.json';
 
         if (! is_file($pluginManifest)) {
@@ -39,8 +38,8 @@ class SnapshotService
         $this->guardDisk($pluginPath);
 
         $root = $this->root();
-        File::ensureDirectoryExists($root, 0700);
-        $this->privateDisk(dirname($root))->setVisibility(basename($root), 'private');
+        $this->ensurePrivateDirectory(dirname($root), 'snapshot base directory');
+        $this->ensurePrivateDirectory($root, 'snapshot directory');
 
         $safeLabel = Str::slug($label) ?: 'manual';
         $name = now('UTC')->format('Ymd\THis\Z') . '_v' . $version . '_' . $safeLabel;
@@ -54,20 +53,18 @@ class SnapshotService
         if (File::exists($tmp) && ! File::deleteDirectory($tmp)) {
             throw new RuntimeException('Could not remove stale snapshot temporary directory.');
         }
-        File::ensureDirectoryExists($tmp, 0700);
-        $tmpDisk = $this->privateDisk($tmp);
+        $this->ensurePrivateDirectory($tmp, 'temporary snapshot directory');
 
         try {
             $this->copyPluginSource($pluginPath, $tmp . '/plugin');
-            $versionAfter = $this->pluginVersion();
 
+            $versionAfter = $this->pluginVersion();
             if ($versionBefore !== $versionAfter) {
                 throw new RuntimeException('Plugin changed while the snapshot was being created.');
             }
 
             $sourceZip = $tmp . '/coin-system-src-v' . $version . '.zip';
             $this->zipDirectory($pluginPath, $sourceZip);
-            $tmpDisk->setVisibility(basename($sourceZip), 'private');
 
             $backup = $this->databaseBackup->backup('snapshot:' . $safeLabel, $version);
             $dumpName = null;
@@ -80,18 +77,18 @@ class SnapshotService
                     throw new RuntimeException('Database backup file not found after creation.');
                 }
 
-                $dumpPath = $tmp . '/coin-tables.sql.gz';
-                if (! File::copy($sourceDump, $dumpPath)) {
+                $dumpTarget = $tmp . '/coin-tables.sql.gz';
+                if (! File::copy($sourceDump, $dumpTarget)) {
                     throw new RuntimeException('Could not copy database dump into snapshot.');
                 }
-                $tmpDisk->setVisibility('coin-tables.sql.gz', 'private');
-                $dumpName = 'coin-tables.sql.gz';
-                $dumpHash = hash_file('sha256', $dumpPath);
-                $dumpBytes = filesize($dumpPath) ?: 0;
+                $this->restrictFile($dumpTarget, 'snapshot database dump');
 
+                $dumpName = 'coin-tables.sql.gz';
+                $dumpHash = hash_file('sha256', $dumpTarget);
                 if ($dumpHash === false) {
-                    throw new RuntimeException('Could not checksum database dump.');
+                    throw new RuntimeException('Could not checksum snapshot database dump.');
                 }
+                $dumpBytes = filesize($dumpTarget) ?: 0;
             }
 
             $build = $this->buildInfo();
@@ -116,11 +113,10 @@ class SnapshotService
                 'tables' => $this->tableSummary(),
                 'counts_note' => 'Counts are captured after the transaction-consistent dump. Live writes after the dump can change the database, so the dump checksum and financial sums are the authoritative restore evidence.',
                 'migrations' => $this->pluginMigrations(),
-                'env_file' => null,
             ];
 
-            $tmpDisk->put('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", ['visibility' => 'private']);
-            $tmpDisk->put('README.txt', $this->readme($manifest), ['visibility' => 'private']);
+            $this->writePrivateFile($tmp . '/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", 'snapshot manifest');
+            $this->writePrivateFile($tmp . '/README.txt', $this->readme($manifest), 'snapshot README');
             $this->writeChecksums($tmp);
             $verification = $this->verify($tmp);
 
@@ -136,15 +132,157 @@ class SnapshotService
                 throw new RuntimeException('Could not move snapshot into its final directory.');
             }
 
-            $this->privateDisk($root)->setVisibility(basename($path), 'private');
+            $this->restrictDirectory($path, 'snapshot directory');
 
             return ['path' => $path, 'manifest' => $manifest];
         } catch (\Throwable $exception) {
             if (File::exists($tmp) && ! File::deleteDirectory($tmp)) {
-                Log::warning('Coin snapshot cleanup could not remove temporary directory: ' . basename($tmp));
+                Log::warning('Coin snapshot cleanup could not remove temporary directory.');
             }
 
             throw $exception instanceof RuntimeException ? $exception : new RuntimeException($exception->getMessage(), 0, $exception);
+        }
+    }
+
+    /**
+     * Create a code-only rollback snapshot when a database dump is unavailable.
+     * This keeps automatic code rollback working without blocking an update.
+     *
+     * @return array{path: string, manifest: array<string, mixed>}
+     */
+    public function createCodeOnly(string $label = 'pre-update-code'): array
+    {
+        $pluginPath = $this->pluginPath();
+
+        if (! is_file($pluginPath . '/plugin.json')) {
+            throw new RuntimeException('Plugin manifest not found at ' . $pluginPath . '/plugin.json');
+        }
+
+        $version = $this->pluginVersion();
+        $root = $this->root();
+        $this->ensurePrivateDirectory(dirname($root), 'snapshot base directory');
+        $this->ensurePrivateDirectory($root, 'snapshot directory');
+
+        $safeLabel = Str::slug($label) ?: 'pre-update-code';
+        $name = now('UTC')->format('Ymd\THis\Z') . '_v' . $version . '_' . $safeLabel;
+        $path = $root . DIRECTORY_SEPARATOR . $name;
+
+        if (File::exists($path)) {
+            $path .= '-' . Str::lower(Str::random(4));
+        }
+
+        $tmp = $path . '.tmp';
+        if (File::exists($tmp) && ! File::deleteDirectory($tmp)) {
+            throw new RuntimeException('Could not remove stale snapshot temporary directory.');
+        }
+        $this->ensurePrivateDirectory($tmp, 'temporary snapshot directory');
+
+        try {
+            $this->copyPluginSource($pluginPath, $tmp . '/plugin');
+            $sourceZip = $tmp . '/coin-system-src-v' . $version . '.zip';
+            $this->zipDirectory($pluginPath, $sourceZip);
+            $build = $this->buildInfo();
+
+            $manifest = [
+                'format' => 'coin-system-snapshot-v1',
+                'code_only' => true,
+                'version' => $version,
+                'release_version' => (string) ($build['version'] ?? $version),
+                'built_at' => $build['built_at'] ?? null,
+                'label' => $safeLabel,
+                'created_at' => now('UTC')->toIso8601String(),
+                'panel_version' => (string) config('app.version', 'unknown'),
+                'php_version' => PHP_VERSION,
+                'database' => 'not included (code-only snapshot)',
+                'git_commit' => $this->gitValue(['rev-parse', 'HEAD']) ?? ($build['git_commit'] ?? null),
+                'git_tag' => $this->gitValue(['describe', '--tags', '--exact-match']) ?? ($build['git_tag'] ?? null),
+                'source_archive' => basename($sourceZip),
+                'source_sha256' => hash_file('sha256', $sourceZip),
+                'database_dump' => null,
+                'database_dump_sha256' => null,
+                'database_dump_bytes' => 0,
+                'database_backup_id' => null,
+                'tables' => [],
+                'counts_note' => 'Code-only snapshot created because the database backup failed. No database dump is included.',
+                'migrations' => [],
+            ];
+
+            $this->writePrivateFile($tmp . '/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", 'snapshot manifest');
+            $this->writePrivateFile($tmp . '/README.txt', $this->readme($manifest), 'snapshot README');
+            $this->writeChecksums($tmp);
+            $verification = $this->verify($tmp);
+
+            if (! $verification['ok']) {
+                $failed = implode('; ', array_map(
+                    fn (array $check): string => $check['name'] . ': ' . $check['detail'],
+                    array_values(array_filter($verification['checks'], fn (array $check): bool => ! $check['ok']))
+                ));
+                throw new RuntimeException('Code-only snapshot self-verification failed: ' . $failed);
+            }
+
+            if (! File::moveDirectory($tmp, $path)) {
+                throw new RuntimeException('Could not move code-only snapshot into its final directory.');
+            }
+
+            $this->restrictDirectory($path, 'snapshot directory');
+
+            return ['path' => $path, 'manifest' => $manifest];
+        } catch (\Throwable $exception) {
+            if (File::exists($tmp) && ! File::deleteDirectory($tmp)) {
+                Log::warning('Coin snapshot cleanup could not remove temporary directory.');
+            }
+
+            throw $exception instanceof RuntimeException ? $exception : new RuntimeException($exception->getMessage(), 0, $exception);
+        }
+    }
+
+    /**
+     * Restore only plugin source files from a snapshot into a plugin directory.
+     * The panel root .env and all other environment files are never copied,
+     * overwritten, or deleted.
+     */
+    public function restorePluginSource(string $snapshotPath, string $targetPluginPath): void
+    {
+        $source = rtrim($snapshotPath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'plugin';
+
+        if (! is_dir($source) || ! is_file($source . '/plugin.json')) {
+            throw new RuntimeException('Snapshot plugin source directory is missing or incomplete.');
+        }
+
+        $target = rtrim($targetPluginPath, DIRECTORY_SEPARATOR);
+        if ($target === '' || $target === rtrim(base_path(), DIRECTORY_SEPARATOR)) {
+            throw new RuntimeException('Refusing to restore plugin source over the panel root.');
+        }
+
+        $skipped = 0;
+        foreach (File::allFiles($source, true) as $file) {
+            $relative = str_replace('\\', '/', $file->getRelativePathname());
+
+            if (SnapshotFilePolicy::isExcluded($relative)) {
+                $skipped++;
+                continue;
+            }
+
+            if (SnapshotFilePolicy::containsSensitiveContent($file->getPathname())) {
+                throw new RuntimeException('Sensitive material detected in snapshot source; refusing to restore it.');
+            }
+        }
+
+        if ($skipped > 0) {
+            Log::warning('Coin-System rollback skipped sensitive files from the snapshot.', ['count' => $skipped]);
+        }
+
+        if (File::isDirectory($target) && ! File::deleteDirectory($target)) {
+            throw new RuntimeException('Could not clear the previous plugin directory for rollback.');
+        }
+
+        File::ensureDirectoryExists(dirname($target), 0755);
+        File::ensureDirectoryExists($target, 0755);
+
+        $this->copyDirectoryFiltered($source, $target, 0755, 0644);
+
+        if (! is_file($target . '/plugin.json')) {
+            throw new RuntimeException('Restored plugin manifest is missing.');
         }
     }
 
@@ -164,11 +302,18 @@ class SnapshotService
         $add('Checksums exist', File::isFile($path . '/CHECKSUMS.sha256'));
         $add('README exists', File::isFile($path . '/README.txt'));
 
+        if (File::isDirectory($path)) {
+            $perms = @fileperms($path);
+            $add('Snapshot directory is private', $perms !== false && ($perms & 0077) === 0);
+        }
+
         $manifest = $this->readManifest($path);
         $add('Manifest is valid JSON', $manifest !== null);
 
         if ($manifest !== null) {
             $add('Plugin version matches manifest', $this->pluginVersionFrom($path . '/plugin/plugin.json') === (string) ($manifest['version'] ?? ''));
+            $add('No environment file reference in manifest', ! array_key_exists('env_file', $manifest) || $manifest['env_file'] === null);
+
             $source = $path . '/' . (string) ($manifest['source_archive'] ?? '');
             $add('Source archive exists', is_file($source));
             $add('Source archive checksum', is_file($source) && hash_file('sha256', $source) === ($manifest['source_sha256'] ?? null));
@@ -180,6 +325,9 @@ class SnapshotService
                 if ($opened === true) {
                     $zip->close();
                 }
+
+                $zipSensitive = $this->findSensitiveZipEntries($source);
+                $add('Source archive contains no environment or secret files', $zipSensitive === [], implode(', ', array_slice($zipSensitive, 0, 5)));
             }
 
             $dump = $manifest['database_dump'] ?? null;
@@ -192,15 +340,21 @@ class SnapshotService
             } else {
                 $add('Database dump not applicable', true, 'No coin tables existed at snapshot time.');
             }
+        }
 
-            if (($manifest['env_file'] ?? null) !== null) {
-                $envPath = $path . '/' . $manifest['env_file'];
-                $add('Panel environment copy exists', is_file($envPath));
-                $add('Panel environment is private', is_file($envPath) && (fileperms($envPath) & 0777) <= 0600);
-            } else {
-                $add('No environment file included', ! is_file($path . '/.env') && ! is_file($path . '/panel.env') && ! is_file($path . '/plugin/.env') && ! is_file($path . '/plugin/panel.env'));
+        $sensitiveFiles = $this->findSensitiveSnapshotFiles($path);
+        $add('No environment or secret files included', $sensitiveFiles === [], implode(', ', array_slice($sensitiveFiles, 0, 5)));
+
+        $nonPrivateFiles = [];
+        if (File::isDirectory($path)) {
+            foreach (File::allFiles($path, true) as $file) {
+                $perms = @fileperms($file->getPathname());
+                if ($perms === false || ($perms & 0077) !== 0) {
+                    $nonPrivateFiles[] = str_replace('\\', '/', $file->getRelativePathname());
+                }
             }
         }
+        $add('Snapshot files are private', $nonPrivateFiles === [], implode(', ', array_slice($nonPrivateFiles, 0, 5)));
 
         $checksums = $this->verifyChecksums($path);
         $add('All checksums match', $checksums['ok'], $checksums['detail']);
@@ -211,6 +365,31 @@ class SnapshotService
     public function root(): string
     {
         return storage_path('app/coin-system/snapshots');
+    }
+
+    protected function pluginPath(): string
+    {
+        return plugin_path('coin-system');
+    }
+
+    protected function ensurePrivateDirectory(string $path, string $label = 'directory'): void
+    {
+        BackupFileSecurity::ensurePrivateDirectory($path, $label);
+    }
+
+    protected function restrictDirectory(string $path, string $label = 'directory'): void
+    {
+        BackupFileSecurity::restrictDirectory($path, $label);
+    }
+
+    protected function restrictFile(string $path, string $label = 'file'): void
+    {
+        BackupFileSecurity::restrictFile($path, $label);
+    }
+
+    protected function writePrivateFile(string $path, string $contents, string $label = 'file'): void
+    {
+        BackupFileSecurity::writePrivateFile($path, $contents, $label);
     }
 
     private function resolvePath(string $path): string
@@ -229,7 +408,7 @@ class SnapshotService
 
     private function pluginVersion(): string
     {
-        return $this->pluginVersionFrom(plugin_path('coin-system', 'plugin.json'));
+        return $this->pluginVersionFrom($this->pluginPath() . '/plugin.json');
     }
 
     private function pluginVersionFrom(string $manifest): string
@@ -266,78 +445,175 @@ class SnapshotService
             throw new RuntimeException('Plugin directory not found: ' . $source);
         }
 
-        File::ensureDirectoryExists($destination, 0700);
+        $this->ensurePrivateDirectory($destination, 'snapshot plugin directory');
+        $this->copyDirectoryFiltered($source, $destination, 0700, 0600);
+    }
 
+    private function copyDirectoryFiltered(string $source, string $destination, int $directoryMode, int $fileMode): void
+    {
         foreach (File::allFiles($source, true) as $file) {
             $relative = str_replace('\\', '/', $file->getRelativePathname());
-            if ($this->excludedRelativePath($relative)) {
+
+            if (SnapshotFilePolicy::isExcluded($relative)) {
                 continue;
             }
 
-            $target = $destination . '/' . $relative;
-            File::ensureDirectoryExists(dirname($target), 0700);
+            if (SnapshotFilePolicy::containsSensitiveContent($file->getPathname())) {
+                throw new RuntimeException('Sensitive material detected in snapshot source file: ' . $relative);
+            }
+
+            $target = $destination . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+            $parent = dirname($target);
+
+            if ($directoryMode === 0700) {
+                $this->ensurePrivateDirectory($parent, 'snapshot plugin directory');
+            } else {
+                File::ensureDirectoryExists($parent, $directoryMode);
+            }
 
             if (! File::copy($file->getPathname(), $target)) {
                 throw new RuntimeException('Could not copy plugin file into snapshot: ' . $relative);
             }
-        }
-    }
 
-    private function excludedRelativePath(string $relative): bool
-    {
-        $relative = ltrim(str_replace('\\', '/', $relative), '/');
-        if ($relative === '') {
-            return true;
-        }
-
-        $parts = explode('/', $relative);
-        foreach ($parts as $part) {
-            if ($part === '' || str_starts_with($part, '.')) {
-                return true;
-            }
-
-            $lowerPart = strtolower($part);
-            if (in_array($lowerPart, ['vendor', 'node_modules'], true)) {
-                return true;
+            if ($fileMode === 0600) {
+                $this->restrictFile($target, 'snapshot source file');
+            } elseif (! @chmod($target, $fileMode)) {
+                throw new RuntimeException('Could not set permissions on restored plugin file.');
             }
         }
-
-        $base = strtolower((string) end($parts));
-        if (in_array($base, ['auth.json', 'credentials.json', 'secrets.json', 'composer-auth.json'], true)) {
-            return true;
-        }
-
-        if (preg_match('/^(id_rsa|id_dsa|id_ecdsa|id_ed25519)(\.|$)/', $base) === 1) {
-            return true;
-        }
-
-        foreach (['.pem', '.key', '.p12', '.pfx', '.ppk', '.jks', '.keystore', '.kdbx'] as $suffix) {
-            if (str_ends_with($base, $suffix)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function zipDirectory(string $source, string $target): void
     {
-        $zip = new ZipArchive();
-        if ($zip->open($target, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-            throw new RuntimeException('Could not create source archive.');
+        $temporaryTarget = tempnam(dirname($target), '.coin-source-');
+
+        if ($temporaryTarget === false) {
+            throw new RuntimeException('Could not create temporary source archive.');
         }
 
-        foreach (File::allFiles($source, true) as $file) {
+        try {
+            $this->restrictFile($temporaryTarget, 'temporary source archive');
+
+            $zip = new ZipArchive();
+            if ($zip->open($temporaryTarget, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+                throw new RuntimeException('Could not create source archive.');
+            }
+
+            foreach (File::allFiles($source, true) as $file) {
+                $relative = str_replace('\\', '/', $file->getRelativePathname());
+
+                if (SnapshotFilePolicy::isExcluded($relative)) {
+                    continue;
+                }
+
+                if (SnapshotFilePolicy::containsSensitiveContent($file->getPathname())) {
+                    $zip->close();
+                    throw new RuntimeException('Sensitive material detected in snapshot source file: ' . $relative);
+                }
+
+                $zip->addFile($file->getPathname(), 'coin-system/' . $relative);
+            }
+
+            if (! $zip->close()) {
+                throw new RuntimeException('Could not finish source archive.');
+            }
+
+            $this->restrictFile($temporaryTarget, 'temporary source archive');
+
+            if (file_exists($target)) {
+                throw new RuntimeException('Snapshot source archive already exists.');
+            }
+
+            if (! rename($temporaryTarget, $target)) {
+                throw new RuntimeException('Could not move source archive into snapshot.');
+            }
+
+            $this->restrictFile($target, 'snapshot source archive');
+        } catch (\Throwable $exception) {
+            if (file_exists($temporaryTarget)) {
+                BackupFileSecurity::removeFile($temporaryTarget, 'temporary source archive');
+            }
+            if (file_exists($target)) {
+                BackupFileSecurity::removeFile($target, 'incomplete snapshot source archive');
+            }
+
+            throw $exception;
+        }
+    }
+
+    /** @return list<string> */
+    private function findSensitiveSnapshotFiles(string $directory): array
+    {
+        $findings = [];
+
+        if (! is_dir($directory)) {
+            return $findings;
+        }
+
+        $allowedRootFiles = ['manifest.json', 'README.txt', 'CHECKSUMS.sha256', 'coin-tables.sql.gz'];
+
+        foreach (File::allFiles($directory, true) as $file) {
             $relative = str_replace('\\', '/', $file->getRelativePathname());
-            if ($this->excludedRelativePath($relative)) {
+            $path = $file->getPathname();
+
+            if (str_starts_with($relative, 'plugin/')) {
+                $pluginRelative = substr($relative, 7);
+                if (SnapshotFilePolicy::isExcluded($pluginRelative) || SnapshotFilePolicy::containsSensitiveContent($path)) {
+                    $findings[] = $relative;
+                }
                 continue;
             }
-            $zip->addFile($file->getPathname(), 'coin-system/' . $relative);
+
+            if (in_array($relative, $allowedRootFiles, true)) {
+                if (in_array($relative, ['manifest.json', 'README.txt', 'CHECKSUMS.sha256'], true) && SnapshotFilePolicy::containsSensitiveContent($path)) {
+                    $findings[] = $relative;
+                }
+                continue;
+            }
+
+            if (preg_match('/^coin-system-src-v.+\.zip$/', $relative) === 1) {
+                continue;
+            }
+
+            if (SnapshotFilePolicy::isExcluded($relative) || SnapshotFilePolicy::containsSensitiveContent($path)) {
+                $findings[] = $relative;
+            }
         }
 
-        if (! $zip->close()) {
-            throw new RuntimeException('Could not finish source archive.');
+        sort($findings);
+
+        return $findings;
+    }
+
+    /** @return list<string> */
+    private function findSensitiveZipEntries(string $zipPath): array
+    {
+        $findings = [];
+        $zip = new ZipArchive();
+
+        if ($zip->open($zipPath, ZipArchive::CHECKCONS) !== true) {
+            return ['source archive could not be opened'];
         }
+
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = (string) $zip->getNameIndex($i);
+            $relative = str_starts_with($name, 'coin-system/') ? substr($name, 12) : $name;
+
+            if (SnapshotFilePolicy::isExcluded($relative)) {
+                $findings[] = $name;
+                continue;
+            }
+
+            $contents = $zip->getFromIndex($i);
+            if (is_string($contents) && SnapshotFilePolicy::containsSensitiveText($contents)) {
+                $findings[] = $name;
+            }
+        }
+
+        $zip->close();
+        sort($findings);
+
+        return $findings;
     }
 
     /** @return array<string, mixed> */
@@ -370,7 +646,12 @@ class SnapshotService
     /** @return string[] */
     private function pluginMigrations(): array
     {
-        $files = File::files(plugin_path('coin-system', 'database/migrations'));
+        $migrationPath = $this->pluginPath() . '/database/migrations';
+        if (! is_dir($migrationPath)) {
+            return [];
+        }
+
+        $files = File::files($migrationPath);
         $names = array_map(fn ($file): string => $file->getBasename('.php'), $files);
 
         return DB::table('migrations')->whereIn('migration', $names)->orderBy('id')->pluck('migration')->all();
@@ -379,7 +660,7 @@ class SnapshotService
     /** @return array<string, mixed>|null */
     private function buildInfo(): ?array
     {
-        $path = plugin_path('coin-system', 'BUILD-INFO.json');
+        $path = $this->pluginPath() . '/BUILD-INFO.json';
         if (! is_file($path)) {
             return null;
         }
@@ -420,11 +701,7 @@ class SnapshotService
         }
 
         sort($lines);
-        $this->privateDisk($directory)->put(
-            'CHECKSUMS.sha256',
-            implode("\n", $lines) . "\n",
-            ['visibility' => 'private']
-        );
+        $this->writePrivateFile($directory . '/CHECKSUMS.sha256', implode("\n", $lines) . "\n", 'snapshot checksums');
     }
 
     /** @return array{ok: bool, detail: string} */
@@ -506,7 +783,11 @@ class SnapshotService
     {
         $version = (string) ($manifest['version'] ?? 'unknown');
         $created = (string) ($manifest['created_at'] ?? 'unknown');
-        $dump = $manifest['database_dump'] ? 'coin-tables.sql.gz' : 'none (no coin tables at snapshot time)';
+        $dump = ! empty($manifest['database_dump'])
+            ? (string) $manifest['database_dump']
+            : (! empty($manifest['code_only'])
+                ? 'none (code-only snapshot; database backup failed)'
+                : 'none (no coin tables at snapshot time)');
 
         return <<<TXT
 Coin-System full snapshot
@@ -527,7 +808,7 @@ Contents:
 - manifest.json
 - CHECKSUMS.sha256
 
-Sensitive environment files (for example .env), credentials, tokens and private keys are intentionally never copied into snapshots.
+Sensitive environment files, credentials, tokens and private keys are intentionally never copied into snapshots.
 
 Verify:
   php artisan coin:snapshot:verify "{path}"
@@ -536,10 +817,11 @@ Restore code:
   1. Take a fresh coin backup.
   2. Uninstall or disable the plugin through the official Pelican plugin manager.
   3. Replace plugins/coin-system with plugin/ from this snapshot.
-  4. chown -R www-data:www-data plugins/coin-system
-  5. php artisan p:plugin:install coin-system
-  6. php artisan optimize:clear && php artisan queue:restart
-  7. php artisan coin:preflight && php artisan coin:selftest && php artisan coin:reconcile
+  4. Keep the panel's existing .env in place; snapshots never contain or restore environment secrets.
+  5. chown -R www-data:www-data plugins/coin-system
+  6. php artisan p:plugin:install coin-system
+  7. php artisan optimize:clear && php artisan queue:restart
+  8. php artisan coin:preflight && php artisan coin:selftest && php artisan coin:reconcile
 
 Restore data (last resort only):
   - Take a fresh backup of the current coin tables first.
@@ -549,19 +831,5 @@ Restore data (last resort only):
 
 Do not overwrite this snapshot. Do not store it inside plugins/coin-system.
 TXT;
-    }
-
-    private function privateDisk(string $root): FilesystemContract
-    {
-        return Storage::build([
-            'driver' => 'local',
-            'root' => $root,
-            'visibility' => 'private',
-            'throw' => true,
-            'permissions' => [
-                'file' => ['public' => 0644, 'private' => 0600],
-                'dir' => ['public' => 0755, 'private' => 0700],
-            ],
-        ]);
     }
 }

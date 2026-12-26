@@ -4,6 +4,7 @@ namespace CoinSystem\Console\Commands;
 
 use Carbon\CarbonImmutable;
 use CoinSystem\Jobs\CollectUsageSample;
+use CoinSystem\Services\Settings\SettingsRepository;
 use Illuminate\Console\Command;
 
 class SampleEnqueueCommand extends Command
@@ -12,8 +13,14 @@ class SampleEnqueueCommand extends Command
 
     protected $description = 'Queue the actual-usage samples for the current billing minute.';
 
-    public function handle(): int
+    public function handle(SettingsRepository $settings): int
     {
+        if (! $settings->bool('billing.enabled', false)) {
+            $this->line('Billing is disabled; no usage samples queued.');
+
+            return self::SUCCESS;
+        }
+
         $now = $this->option('at')
             ? CarbonImmutable::parse((string) $this->option('at'), 'UTC')
             : now('UTC');

@@ -10,6 +10,7 @@
             $stale = is_array($usage) && ($usage['stale'] ?? false);
             $sampleState = $usage['sample']->state ?? null;
             $statusText = match (true) {
+                ! ($billingEnabled ?? false) => 'Billing is disabled. No server charges or suspensions are running.',
                 $status === 'frozen' => 'Wallet frozen. Billing is paused and no costs are accruing.',
                 $status === 'manually_suspended' => 'Manually suspended. No costs are accruing.',
                 $status === 'payment_suspended' => 'Payment-suspended. Only actual SSD usage is charged.',

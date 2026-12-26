@@ -65,6 +65,7 @@ class ServerCoinWidget extends Widget
             'hourly' => is_array($usage) ? ($usage['hourly'] ?? null) : null,
             'daily' => is_array($usage) ? ($usage['daily'] ?? null) : null,
             'state' => $state,
+            'billingEnabled' => $settings->bool('billing.enabled', false),
             'deletion' => $deletion,
             'balance' => $balance,
             'lastCharge' => $lastCharge,

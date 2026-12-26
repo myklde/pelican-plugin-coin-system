@@ -10,6 +10,7 @@ use CoinSystem\Models\UsageSample;
 use CoinSystem\Models\Wallet;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class SelftestCommand extends Command
 {
@@ -82,6 +83,37 @@ class SelftestCommand extends Command
             $age = now()->diffInMinutes($state->last_billing_run_at);
             if ($age > 5) {
                 $this->warn("Last billing run is {$age} minutes old.");
+            }
+        }
+
+        // Non-destructive diagnostics for pre-existing historical anomalies.
+        if (Schema::hasTable('coin_ledger_entries') && Schema::hasTable('coin_wallets')) {
+            $orphanEntries = DB::table('coin_ledger_entries as e')
+                ->leftJoin('coin_wallets as w', 'w.id', '=', 'e.wallet_id')
+                ->whereNotNull('e.wallet_id')
+                ->whereNull('w.id')
+                ->count();
+
+            if ($orphanEntries > 0) {
+                $this->warn("Ledger entries referencing missing wallet rows: {$orphanEntries} (existing data; not modified automatically).");
+            }
+        }
+
+        if (Schema::hasTable('coin_billing_charges')) {
+            $unlinkedCharges = BillingCharge::query()->whereNull('ledger_tx_id')->count();
+            if ($unlinkedCharges > 0) {
+                $this->warn("Billing charges without a linked ledger transaction: {$unlinkedCharges} (existing historical data; not modified automatically).");
+            }
+        }
+
+        if (Schema::hasTable('coin_billing_state')) {
+            $deletedScheduled = DB::table('coin_billing_state')
+                ->where('status', 'deleted')
+                ->whereNotNull('scheduled_delete_at')
+                ->count();
+
+            if ($deletedScheduled > 0) {
+                $this->warn("Deleted billing states with a retained deletion deadline: {$deletedScheduled} (existing historical data; not modified automatically).");
             }
         }
 

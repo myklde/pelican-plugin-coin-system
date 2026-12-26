@@ -3,6 +3,7 @@
 namespace CoinSystem\Console\Commands;
 
 use CoinSystem\Services\Billing\SuspensionManager;
+use CoinSystem\Services\Settings\SettingsRepository;
 use Illuminate\Console\Command;
 
 class SuspensionReconcileCommand extends Command
@@ -11,8 +12,14 @@ class SuspensionReconcileCommand extends Command
 
     protected $description = 'Reconcile Coin-System suspension state with the Pelican core.';
 
-    public function handle(SuspensionManager $suspension): int
+    public function handle(SuspensionManager $suspension, SettingsRepository $settings): int
     {
+        if (! $settings->bool('billing.enabled', false)) {
+            $this->line('Billing is disabled; suspension reconciliation skipped.');
+
+            return self::SUCCESS;
+        }
+
         $result = $suspension->reconcile();
         $this->line(sprintf(
             'checked=%d unlocked=%d resuspended=%d manual_detected=%d errors=%d',

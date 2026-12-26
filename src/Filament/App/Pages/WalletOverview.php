@@ -112,13 +112,14 @@ class WalletOverview extends Page
             'balances' => $balances,
             'bonusLots' => BonusGrant::query()->where('user_id', $user->id)->where('remaining_micros', '>', 0)->orderBy('expires_at')->get(),
             'claims' => Claim::query()->where('user_id', $user->id)->where('remaining_micros', '>', 0)->orderBy('id')->get(),
-            'topups' => TopupRequest::query()->where('user_id', $user->id)->whereIn('status', ['pending', 'approved', 'rejected'])->orderByDesc('id')->limit(10)->get(),
+            'topups' => TopupRequest::query()->where('user_id', $user->id)->whereIn('status', ['pending', 'approved', 'rejected', 'cancelled', 'reversed'])->orderByDesc('id')->limit(10)->get(),
             'servers' => $servers,
             'currencyName' => $settings->get('currency.name', 'Coins'),
             'currencySymbol' => $symbol,
             'maintenance' => $settings->bool('billing.maintenance', false),
             'transfersEnabled' => $settings->bool('transfers.enabled', true),
-            'formatRequestAmount' => fn (TopupRequest $request): string => $topupService->formatRequestAmount($request),
+            'formatRequestAmount' => fn (TopupRequest $request): string => $topupService->formatCoins($request->requestedMicros()),
+            'methodLabel' => fn (?string $key): string => $topupService->methodLabel($key),
             'format' => fn (int $micros): string => Micros::format($micros, $decimals) . ' ' . $symbol,
         ];
     }

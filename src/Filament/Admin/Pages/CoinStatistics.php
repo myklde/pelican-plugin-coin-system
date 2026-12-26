@@ -10,6 +10,7 @@ use CoinSystem\Models\LedgerTransaction;
 use CoinSystem\Models\Wallet;
 use CoinSystem\Services\Settings\SettingsRepository;
 use CoinSystem\Support\Micros;
+use CoinSystem\Support\Permissions;
 use CoinSystem\Support\TransactionLabels;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,11 @@ class CoinStatistics extends Page
     protected static ?int $navigationSort = 7;
 
     protected string $view = 'coin-system::admin.statistics';
+
+    protected static function coinPermission(): string
+    {
+        return Permissions::STATISTICS_VIEW;
+    }
 
     public string $from = '';
     public string $to = '';

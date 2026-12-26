@@ -10,7 +10,7 @@ class TopupListCommand extends Command
 {
     protected $signature = 'coin:topup:list {--status= : Filter by status}';
 
-    protected $description = 'List top-up requests.';
+    protected $description = 'List manual top-up requests.';
 
     public function handle(): int
     {
@@ -24,13 +24,14 @@ class TopupListCommand extends Command
         $rows = $query->limit(100)->get()->map(fn (TopupRequest $request): array => [
             $request->id,
             $request->user_id,
-            $service->formatRequestAmount($request),
+            $service->formatCoins($request->requestedMicros()),
             $request->status,
             $request->method,
+            $request->note,
             $request->created_at?->toDateTimeString(),
         ]);
 
-        $this->table(['ID', 'User', 'Amount', 'Status', 'Method', 'Created'], $rows);
+        $this->table(['ID', 'User', 'Requested coins', 'Status', 'Method', 'Message', 'Created'], $rows);
 
         return self::SUCCESS;
     }

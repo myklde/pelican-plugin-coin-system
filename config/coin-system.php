@@ -2,15 +2,11 @@
 
 return [
     // Immutable defaults. Mutable operational settings live in the coin_settings DB table.
-    'version' => '2.2.5',
+    'version' => '2.2.12',
     'currency' => [
         'name' => 'Coins',
         'symbol' => '🪙',
         'decimals' => 2,
-    ],
-    'topup' => [
-        // Payment currency shown for top-up amounts. Independent of the coin symbol above.
-        'currency_symbol' => '€',
     ],
     'money' => [
         'micros_per_coin' => 1_000_000,

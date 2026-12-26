@@ -2,24 +2,19 @@
 
 namespace CoinSystem\Filament\Admin\Pages;
 
-use CoinSystem\Filament\Concerns\EnglishOnly;
-
-use App\Models\Role;
-use App\Models\User;
 use CoinSystem\Filament\Admin\Concerns\CoinAdminPage;
+use CoinSystem\Filament\Concerns\EnglishOnly;
 use CoinSystem\Jobs\UpdateDiscordTopupNotification;
 use CoinSystem\Models\TopupRequest;
-use CoinSystem\Services\Audit\AuditLogger;
-use CoinSystem\Services\Settings\SettingsRepository;
 use CoinSystem\Services\Topups\TopupService;
 use CoinSystem\Support\Micros;
+use CoinSystem\Support\Permissions;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 
 class CoinTopups extends Page
 {
     use EnglishOnly;
-
     use CoinAdminPage;
 
     protected static string|\BackedEnum|null $navigationIcon = 'tabler-cash-banknote';
@@ -40,74 +35,24 @@ class CoinTopups extends Page
 
     public string $note = '';
 
-    public ?int $revealedRequestId = null;
+    public string $approveCoins = '';
 
-    public string $revealedCode = '';
-
-    public string $revealedType = 'paysafecard';
-
-    public function showCode(int $id, AuditLogger $audit): void
+    protected static function coinPermission(): string
     {
-        $this->authorizeCodeAccess();
-        $request = TopupRequest::query()->findOrFail($id);
-
-        if (! $request->paysafecard_code) {
-            Notification::make()->warning()->title('No Paysafecard PIN is stored for this request.')->send();
-
-            return;
-        }
-
-        $this->revealedRequestId = (int) $request->id;
-        $this->revealedType = 'paysafecard';
-        $this->revealedCode = (string) $request->paysafecard_code;
-        $audit->log(
-            'topup.paysafecard_viewed',
-            'coin_topup_request',
-            (int) $request->id,
-            [],
-            [],
-            'Admin viewed Paysafecard PIN',
-            auth()->id(),
-            'admin'
-        );
-    }
-
-    public function showSteamCode(int $id, AuditLogger $audit): void
-    {
-        $this->authorizeCodeAccess();
-        $request = TopupRequest::query()->findOrFail($id);
-
-        if (! $request->steam_code) {
-            Notification::make()->warning()->title('No Steam Gift Card code is stored for this request.')->send();
-
-            return;
-        }
-
-        $this->revealedRequestId = (int) $request->id;
-        $this->revealedType = 'steam';
-        $this->revealedCode = (string) $request->steam_code;
-        $audit->log(
-            'topup.steam_viewed',
-            'coin_topup_request',
-            (int) $request->id,
-            [],
-            [],
-            'Admin viewed Steam Gift Card code',
-            auth()->id(),
-            'admin'
-        );
-    }
-
-    public function hideCode(): void
-    {
-        $this->revealedRequestId = null;
-        $this->revealedType = 'paysafecard';
-        $this->revealedCode = '';
+        return Permissions::TOPUP_VIEW_LIST;
     }
 
     public function retryDiscord(int $id): void
     {
-        $this->authorizeCodeAccess();
+        $user = auth()->user();
+
+        abort_unless(
+            Permissions::allows($user, Permissions::TOPUP_APPROVE)
+                || Permissions::allows($user, Permissions::TOPUP_REJECT),
+            403,
+            'Insufficient permissions.'
+        );
+
         $request = TopupRequest::query()->find($id);
 
         if (! $request) {
@@ -126,41 +71,35 @@ class CoinTopups extends Page
         Notification::make()->success()->title('Discord status update queued successfully.')->send();
     }
 
-    public function updatedStatus(): void
-    {
-        $this->hideCode();
-    }
-
-    private function authorizeCodeAccess(): void
-    {
-        $user = auth()->user();
-
-        abort_unless(
-            $user !== null && ($user->isRootAdmin() || $user->can('viewList coinWallet')),
-            403,
-            'Insufficient permissions.'
-        );
-    }
-
     public function approve(int $id): void
     {
+        $this->authorizeAction(Permissions::TOPUP_APPROVE);
         $this->act($id, 'approve');
     }
 
     public function reject(int $id): void
     {
+        $this->authorizeAction(Permissions::TOPUP_REJECT);
         $this->act($id, 'reject');
     }
 
     public function reverse(int $id): void
     {
+        $this->authorizeAction(Permissions::TOPUP_REVERSE);
         $this->act($id, 'reverse');
+    }
+
+    private function authorizeAction(string $permission): void
+    {
+        $user = auth()->user();
+
+        abort_unless(Permissions::allows($user, $permission), 403, 'Insufficient permissions.');
     }
 
     private function act(int $id, string $action): void
     {
         $request = TopupRequest::query()->find($id);
-        $admin = auth()->user() ?? User::query()->role(Role::ROOT_ADMIN)->first();
+        $admin = auth()->user();
 
         if (! $request || ! $admin) {
             Notification::make()->danger()->title('Request not found')->send();
@@ -168,19 +107,38 @@ class CoinTopups extends Page
             return;
         }
 
-        if ($action !== 'approve' && trim($this->note) === '') {
+        if ($action === 'reverse' && trim($this->note) === '') {
             Notification::make()->danger()->title('Reason required')->send();
 
             return;
         }
 
+        $approvedCoins = null;
+
+        if ($action === 'approve' && trim($this->approveCoins) !== '') {
+            try {
+                $approvedCoins = Micros::parse($this->approveCoins);
+            } catch (\Throwable) {
+                Notification::make()->danger()->title('Invalid coin amount')->body('Enter a positive number of coins with up to 6 decimal places.')->send();
+
+                return;
+            }
+
+            if ($approvedCoins <= 0) {
+                Notification::make()->danger()->title('Invalid coin amount')->body('The credited coin amount must be positive.')->send();
+
+                return;
+            }
+        }
+
         try {
             $service = app(TopupService::class);
+            $note = trim($this->note) !== '' ? trim($this->note) : null;
 
             match ($action) {
-                'approve' => $service->approve($request, $admin, $this->note ?: null),
-                'reject' => $service->reject($request, $admin, $this->note),
-                'reverse' => $service->reverse($request, $admin, $this->note),
+                'approve' => $service->approve($request, $admin, $note, $approvedCoins),
+                'reject' => $service->reject($request, $admin, $note),
+                'reverse' => $service->reverse($request, $admin, (string) $note),
             };
 
             $message = match ($action) {
@@ -190,11 +148,7 @@ class CoinTopups extends Page
                 default => 'Action completed successfully.',
             };
 
-            if ($this->revealedRequestId === $id) {
-                $this->hideCode();
-            }
-
-            $this->reset('note');
+            $this->reset('note', 'approveCoins');
             Notification::make()->success()->title($message)->send();
         } catch (\Throwable $exception) {
             report($exception);
@@ -209,7 +163,6 @@ class CoinTopups extends Page
 
     protected function getViewData(): array
     {
-        $settings = app(SettingsRepository::class);
         $query = TopupRequest::query()->with('user')->orderByDesc('id');
 
         if ($this->status !== '') {
@@ -221,16 +174,21 @@ class CoinTopups extends Page
             ->selectRaw('status, COUNT(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status');
+        $user = auth()->user();
 
         return [
             'requests' => $query->limit(100)->get(),
             'counts' => $counts,
             'pendingCount' => (int) ($counts['pending'] ?? 0),
-            'paymentSymbol' => $service->currencySymbol(),
-            'formatPayment' => fn (int $cents, ?string $symbol = null): string => $service->formatPayment($cents, $symbol),
-            'formatRequestAmount' => fn (TopupRequest $request): string => $service->formatRequestAmount($request),
-            'format' => fn (int $micros): string => Micros::format($micros, $settings->int('currency.decimals', 2)) . ' ' . $settings->get('currency.symbol', '🪙'),
-            'methodLabel' => fn (string $key): string => $service->methodLabel($key),
+            'formatCoins' => fn (int $micros): string => $service->formatCoins($micros),
+            'formatRequestAmount' => fn (TopupRequest $request): string => $service->formatCoins($request->requestedMicros()),
+            'formatCreditedAmount' => fn (TopupRequest $request): ?string => ($request->creditedMicros() !== null && $request->creditedMicros() !== $request->requestedMicros())
+                ? $service->formatCoins((int) $request->creditedMicros())
+                : null,
+            'methodLabel' => fn (?string $key): string => $service->methodLabel($key),
+            'canApprove' => Permissions::allows($user, Permissions::TOPUP_APPROVE),
+            'canReject' => Permissions::allows($user, Permissions::TOPUP_REJECT),
+            'canReverse' => Permissions::allows($user, Permissions::TOPUP_REVERSE),
         ];
     }
 }

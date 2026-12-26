@@ -15,6 +15,7 @@ use CoinSystem\Services\Ledger\InsufficientFundsException;
 use CoinSystem\Services\Ledger\LedgerService;
 use CoinSystem\Services\Notifications\NotificationService;
 use CoinSystem\Support\Micros;
+use CoinSystem\Support\Permissions;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 
@@ -38,6 +39,16 @@ class CoinWallets extends Page
 
     protected string $view = 'coin-system::admin.wallets';
 
+    protected static function coinPermission(): string
+    {
+        return Permissions::WALLET_VIEW_LIST;
+    }
+
+    private function authorizeWallet(string $permission): void
+    {
+        abort_unless(Permissions::allows(auth()->user(), $permission), 403, 'Insufficient permissions.');
+    }
+
     public string $search = '';
 
     public ?int $selectedId = null;
@@ -52,16 +63,19 @@ class CoinWallets extends Page
 
     public function select(int $walletId): void
     {
+        $this->authorizeWallet(Permissions::WALLET_VIEW);
         $this->selectedId = $walletId;
     }
 
     public function credit(): void
     {
+        $this->authorizeWallet(Permissions::WALLET_CREDIT);
         $this->adjust(false);
     }
 
     public function debit(): void
     {
+        $this->authorizeWallet(Permissions::WALLET_DEBIT);
         $this->adjust(true);
     }
 
@@ -114,6 +128,7 @@ class CoinWallets extends Page
 
     public function freeze(): void
     {
+        $this->authorizeWallet(Permissions::WALLET_FREEZE);
         $wallet = $this->selectedWallet();
 
         if (! $wallet || trim($this->reason) === '') {
@@ -131,6 +146,7 @@ class CoinWallets extends Page
 
     public function unfreeze(): void
     {
+        $this->authorizeWallet(Permissions::WALLET_FREEZE);
         $wallet = $this->selectedWallet();
 
         if (! $wallet) {
@@ -145,6 +161,7 @@ class CoinWallets extends Page
 
     public function toggleTransfers(): void
     {
+        $this->authorizeWallet(Permissions::WALLET_TOGGLE_TRANSFERS);
         $wallet = $this->selectedWallet();
 
         if (! $wallet || trim($this->reason) === '') {
@@ -166,6 +183,7 @@ class CoinWallets extends Page
 
     public function grantBonus(NotificationService $notifications): void
     {
+        $this->authorizeWallet(Permissions::WALLET_GRANT_BONUS);
         $wallet = $this->selectedWallet();
 
         if (! $wallet || trim($this->reason) === '') {
@@ -191,6 +209,7 @@ class CoinWallets extends Page
 
     public function excludeUser(): void
     {
+        $this->authorizeWallet(Permissions::WALLET_EXCLUDE);
         $wallet = $this->selectedWallet();
 
         if (! $wallet || trim($this->reason) === '') {
@@ -225,11 +244,22 @@ class CoinWallets extends Page
             ->limit(50)
             ->get();
 
+        $user = auth()->user();
+        $canViewDetail = Permissions::allows($user, Permissions::WALLET_VIEW);
+        $selected = $canViewDetail ? $this->selectedWallet()?->load('user') : null;
+
         return [
             'wallets' => $wallets,
-            'selected' => $this->selectedWallet()?->load('user'),
-            'selectedClaims' => $this->selectedId ? Claim::query()->where('user_id', $this->selectedWallet()?->user_id)->where('remaining_micros', '>', 0)->get() : collect(),
+            'selected' => $selected,
+            'selectedClaims' => $selected ? Claim::query()->where('user_id', $selected->user_id)->where('remaining_micros', '>', 0)->get() : collect(),
             'format' => fn (int $micros): string => Micros::format($micros, $settings->int('currency.decimals', 2)) . ' ' . $settings->get('currency.symbol', '🪙'),
+            'canViewDetail' => $canViewDetail,
+            'canCredit' => Permissions::allows($user, Permissions::WALLET_CREDIT),
+            'canDebit' => Permissions::allows($user, Permissions::WALLET_DEBIT),
+            'canFreeze' => Permissions::allows($user, Permissions::WALLET_FREEZE),
+            'canToggleTransfers' => Permissions::allows($user, Permissions::WALLET_TOGGLE_TRANSFERS),
+            'canGrantBonus' => Permissions::allows($user, Permissions::WALLET_GRANT_BONUS),
+            'canExclude' => Permissions::allows($user, Permissions::WALLET_EXCLUDE),
         ];
     }
 }

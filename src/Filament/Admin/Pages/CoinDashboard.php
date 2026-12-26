@@ -13,7 +13,7 @@ use CoinSystem\Models\LedgerTransaction;
 use CoinSystem\Models\TopupRequest;
 use CoinSystem\Models\Wallet;
 use CoinSystem\Services\Settings\SettingsRepository;
-use CoinSystem\Services\Topups\TopupService;
+use CoinSystem\Support\Permissions;
 use CoinSystem\Support\Micros;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\DB;
@@ -38,26 +38,21 @@ class CoinDashboard extends Page
 
     protected string $view = 'coin-system::admin.dashboard';
 
+    protected static function coinPermission(): string
+    {
+        return Permissions::DASHBOARD_VIEW;
+    }
+
     protected function getViewData(): array
     {
         $settings = app(SettingsRepository::class);
         $billing = (int) abs((int) LedgerTransaction::query()->where('type', 'billing')->sum('amount_micros'));
         $manual = (int) LedgerTransaction::query()->where('type', 'admin_adjust')->where('amount_micros', '>', 0)->sum('amount_micros');
         $transfers = (int) abs((int) LedgerTransaction::query()->where('type', 'transfer_out')->sum('amount_micros'));
-        $topups = TopupRequest::query()->where('status', 'approved')->sum('coins_micros');
-        $topupService = app(TopupService::class);
-        $topupTotals = TopupRequest::query()
+        $topups = (int) TopupRequest::query()
             ->where('status', 'approved')
-            ->selectRaw('payment_currency_symbol, SUM(amount_eur_cents) as total')
-            ->groupBy('payment_currency_symbol')
-            ->get()
-            ->map(fn ($row): array => [
-                'symbol' => trim((string) ($row->payment_currency_symbol ?? '')) ?: TopupService::DEFAULT_CURRENCY_SYMBOL,
-                'total' => (int) $row->total,
-            ]);
-        $paymentSymbol = $topupService->currencySymbol();
-        $topupTotal = (int) $topupTotals->where('symbol', $paymentSymbol)->sum('total');
-        $otherTopupTotals = $topupTotals->where('symbol', '!=', $paymentSymbol)->values();
+            ->selectRaw('SUM(COALESCE(credited_coins_micros, coins_micros)) as total')
+            ->value('total');
 
         $topServers = BillingCharge::query()
             ->leftJoin('servers', 'servers.id', '=', 'coin_billing_charges.server_id')
@@ -88,11 +83,7 @@ class CoinDashboard extends Page
             'billing' => $billing,
             'manual' => $manual,
             'transfers' => $transfers,
-            'topups' => (int) $topups,
-            'topupTotal' => $topupTotal,
-            'otherTopupTotals' => $otherTopupTotals,
-            'paymentSymbol' => $paymentSymbol,
-            'formatPayment' => fn (int $cents, ?string $symbol = null): string => $topupService->formatPayment($cents, $symbol),
+            'topups' => $topups,
             'topServers' => $topServers,
             'topUsers' => $topUsers,
             'lastRun' => $lastRun,
@@ -101,7 +92,11 @@ class CoinDashboard extends Page
             'openGaps' => BillingGap::query()->whereNull('resolved_at')->count(),
             'claims' => (int) Claim::query()->where('remaining_micros', '>', 0)->sum('remaining_micros'),
             'failedJobs' => DB::table('failed_jobs')->count(),
+            'billingEnabled' => $settings->bool('billing.enabled', false),
             'billingPaused' => $settings->bool('billing.paused', false) || $settings->bool('billing.maintenance', false),
+            'billingState' => ! $settings->bool('billing.enabled', false)
+                ? 'Disabled'
+                : (($settings->bool('billing.paused', false) || $settings->bool('billing.maintenance', false)) ? 'Paused' : 'Running'),
             'format' => fn (int $micros): string => Micros::format($micros, $settings->int('currency.decimals', 2)) . ' ' . $settings->get('currency.symbol', '🪙'),
         ];
     }

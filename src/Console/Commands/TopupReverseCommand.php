@@ -17,6 +17,7 @@ class TopupReverseCommand extends Command
     public function handle(TopupService $topups): int
     {
         $reason = trim((string) $this->option('reason'));
+
         if ($reason === '') {
             $this->error('A mandatory --reason is required.');
 
@@ -24,10 +25,10 @@ class TopupReverseCommand extends Command
         }
 
         $request = TopupRequest::query()->find((int) $this->argument('id'));
-        $admin = User::query()->role(Role::ROOT_ADMIN)->first() ?? User::query()->first();
+        $admin = User::query()->role(Role::ROOT_ADMIN)->first();
 
         if (! $request || ! $admin) {
-            $this->error('Request or admin not found.');
+            $this->error('Request or root admin not found.');
 
             return self::FAILURE;
         }

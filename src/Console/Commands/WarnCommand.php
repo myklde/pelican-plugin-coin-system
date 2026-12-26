@@ -24,6 +24,12 @@ class WarnCommand extends Command
         NotificationService $notifications,
         SettingsRepository $settings,
     ): int {
+        if (! $settings->bool('billing.enabled', false)) {
+            $this->info('Billing is disabled; no warnings were sent.');
+
+            return self::SUCCESS;
+        }
+
         $warningMinutes = max(1, $settings->int('billing.warning_minutes', 1440));
         $preSuspendMinutes = max(1, $settings->int('billing.pre_suspend_minutes', 60));
         $sent = 0;

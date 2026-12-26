@@ -4,6 +4,7 @@ namespace CoinSystem\Jobs;
 
 use Carbon\CarbonImmutable;
 use CoinSystem\Services\Billing\UsageSampleService;
+use CoinSystem\Services\Settings\SettingsRepository;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -24,9 +25,13 @@ class CollectUsageSample implements ShouldQueue
 
     public function __construct(public readonly string $slotAt) {}
 
-    public function handle(UsageSampleService $service): void
+    public function handle(UsageSampleService $service, SettingsRepository $settings): void
     {
         if (! \CoinSystem\Support\PluginLifecycle::shouldRun()) {
+            return;
+        }
+
+        if (! $settings->bool('billing.enabled', false)) {
             return;
         }
 

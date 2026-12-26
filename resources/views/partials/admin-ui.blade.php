@@ -45,3 +45,12 @@
     .coin-btn-loading { opacity: .55; cursor: wait; }
     button[wire\:loading][disabled] { pointer-events: none; }
 </style>
+
+@php
+    $coinBillingEnabled = app(\CoinSystem\Services\Settings\SettingsRepository::class)->bool('billing.enabled', false);
+@endphp
+@if (! $coinBillingEnabled)
+    <div style="margin-bottom:1rem;padding:.75rem 1rem;border-radius:.6rem;border:1px solid rgba(239,68,68,.35);background:rgba(239,68,68,.09);font-size:.85rem;line-height:1.45;">
+        <strong>Billing is disabled.</strong> No server charges, warnings, suspensions or auto-deletions run until an administrator enables billing in Settings. Manual top-up requests and transfers remain available.
+    </div>
+@endif

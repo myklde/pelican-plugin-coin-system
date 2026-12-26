@@ -19,7 +19,7 @@
                                 {{ $wallet->frozen_at ? 'Frozen' : ($wallet->transfers_blocked_at ? 'Transfers blocked' : 'Active') }}
                             </span>
                         </td>
-                        <td><button type="button" wire:click="select({{ $wallet->id }})" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.3rem .6rem;border-radius:.35rem;background:rgba(59,130,246,.15);">Open</button></td>
+                        <td>@if($canViewDetail)<button type="button" wire:click="select({{ $wallet->id }})" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.3rem .6rem;border-radius:.35rem;background:rgba(59,130,246,.15);">Open</button>@endif</td>
                     </tr>
                 @empty
                     <tr><td colspan="5" class="coin-admin-muted" style="padding:1rem;">No wallets match this search.</td></tr>
@@ -53,8 +53,8 @@
                 <label class="coin-admin-field"><span>Reason (required)</span><input class="coin-admin-input" type="text" wire:model="reason" placeholder="Explain the correction"></label>
             </div>
             <div class="coin-admin-actions">
-                <button type="button" wire:click="credit" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Credit</button>
-                <button type="button" wire:click="debit" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(239,68,68,.15);">Debit</button>
+                @if($canCredit)<button type="button" wire:click="credit" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Credit</button>@endif
+                @if($canDebit)<button type="button" wire:click="debit" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(239,68,68,.15);">Debit</button>@endif
             </div>
         </x-filament::section>
 
@@ -62,10 +62,10 @@
             <x-slot name="heading">Wallet controls</x-slot>
             <x-slot name="description">Freeze pauses billing for owned servers; transfer blocking only affects user-to-user transfers.</x-slot>
             <div class="coin-admin-actions">
-                <button type="button" wire:click="freeze" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(239,68,68,.15);">Freeze wallet</button>
-                <button type="button" wire:click="unfreeze" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Unfreeze wallet</button>
-                <button type="button" wire:click="toggleTransfers" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(245,158,11,.15);">Toggle transfers</button>
-                <button type="button" wire:click="excludeUser" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(107,114,128,.15);">Exclude from billing</button>
+                @if($canFreeze)<button type="button" wire:click="freeze" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(239,68,68,.15);">Freeze wallet</button>
+                <button type="button" wire:click="unfreeze" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Unfreeze wallet</button>@endif
+                @if($canToggleTransfers)<button type="button" wire:click="toggleTransfers" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(245,158,11,.15);">Toggle transfers</button>@endif
+                @if($canExclude)<button type="button" wire:click="excludeUser" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(107,114,128,.15);">Exclude from billing</button>@endif
             </div>
             <p class="coin-admin-muted">A reason is required for freeze, unfreeze, transfer changes and billing exclusion.</p>
 
@@ -80,6 +80,7 @@
             @endif
         </x-filament::section>
 
+        @if($canGrantBonus)
         <x-filament::section>
             <x-slot name="heading">Grant bonus coins</x-slot>
             <x-slot name="description">Bonus lots can expire and are consumed before regular balance.</x-slot>
@@ -89,5 +90,6 @@
                 <div style="align-self:end;"><button type="button" wire:click="grantBonus" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(59,130,246,.15);">Grant bonus</button></div>
             </div>
         </x-filament::section>
+        @endif
     @endif
 </x-filament-panels::page>

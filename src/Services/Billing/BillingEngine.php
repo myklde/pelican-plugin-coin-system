@@ -36,7 +36,7 @@ class BillingEngine
         $now = ($now ?? now('UTC'))->copy()->startOfMinute();
         $target = $now->copy()->subMinute();
 
-        if (! $this->settings->bool('billing.enabled', true)) {
+        if (! $this->settings->bool('billing.enabled', false)) {
             return ['status' => 'disabled', 'target' => $target->toIso8601String()];
         }
 

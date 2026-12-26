@@ -29,6 +29,12 @@ class EnforceCommand extends Command
         SuspensionManager $suspension,
         ServerDeletionService $deletion,
     ): int {
+        if (! $settings->bool('billing.enabled', false)) {
+            $this->info('Billing is disabled; no enforcement was run.');
+
+            return self::SUCCESS;
+        }
+
         $dryRun = (bool) $this->option('dry-run');
         $processed = 0;
         $pending = 0;

@@ -22,7 +22,7 @@
             <h3>What a change does</h3>
             <p>Saving creates a new effective price version from the next closed minute. Already billed minutes keep their stored price snapshot. Assigned limits are never used as billing units.</p>
         </div>
-        <div class="coin-admin-actions"><button type="button" wire:click="savePrices" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Save prices (new version)</button></div>
+        @if($canUpdate)<div class="coin-admin-actions"><button type="button" wire:click="savePrices" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Save prices (new version)</button></div>@endif
     </x-filament::section>
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem;">
@@ -31,7 +31,7 @@
             <x-slot name="description">Use a separate tariff for special server groups, then assign it below.</x-slot>
             <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
                 <input class="coin-admin-input" type="text" wire:model="newTariffName" placeholder="Tariff name" style="max-width:280px;">
-                <button type="button" wire:click="createTariff" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(59,130,246,.15);">Create</button>
+                @if($canUpdate)<button type="button" wire:click="createTariff" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(59,130,246,.15);">Create</button>@endif
             </div>
         </x-filament::section>
 
@@ -43,8 +43,8 @@
                 <label class="coin-admin-field"><span>Tariff ID</span><input class="coin-admin-input" type="number" wire:model="assignTariffId"></label>
             </div>
             <div class="coin-admin-actions">
-                <button type="button" wire:click="assignTariff" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Assign</button>
-                <button type="button" wire:click="removeTariff" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(107,114,128,.15);">Reset to default</button>
+                @if($canUpdate)<button type="button" wire:click="assignTariff" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Assign</button>@endif
+                @if($canUpdate)<button type="button" wire:click="removeTariff" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(107,114,128,.15);">Reset to default</button>@endif
             </div>
         </x-filament::section>
     </div>

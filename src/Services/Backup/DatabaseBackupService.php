@@ -4,11 +4,10 @@ namespace CoinSystem\Services\Backup;
 
 use CoinSystem\Models\UpdateBackup;
 use CoinSystem\Services\Settings\SettingsRepository;
-use Illuminate\Contracts\Filesystem\Filesystem as FilesystemContract;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
@@ -22,55 +21,56 @@ class DatabaseBackupService
         $keepFiles = max(1, $this->settings->int('backup.keep_files', 5));
         $keepDays = max(1, $this->settings->int('backup.keep_days', 30));
         $maxBytes = max(1024 * 1024, $this->settings->int('backup.max_bytes', 200 * 1024 * 1024));
+        $versionFrom = (string) config('coin-system.version', '0.1.0');
 
-        $tables = $this->coinTables();
-
-        if ($tables === []) {
-            $record = UpdateBackup::create([
-                'filename' => 'no-coin-tables',
-                'bytes' => 0,
-                'sha256' => hash('sha256', ''),
-                'version_from' => (string) config('coin-system.version', '0.1.0'),
-                'version_to' => $versionTo,
-                'status' => 'ok',
-                'created_at' => now('UTC'),
-            ]);
-
-            return $record;
-        }
-
-        $this->guardDisk($tables);
-
-        $dir = storage_path('app/coin-system/backups');
-        File::ensureDirectoryExists($dir, 0700);
-        $this->privateDisk(dirname($dir))->setVisibility(basename($dir), 'private');
-
-        $baseName = 'coin-' . now('UTC')->format('Ymd-His');
-        $filename = $baseName . '.sql.gz';
-        $counter = 1;
-        while (File::exists($dir . DIRECTORY_SEPARATOR . $filename)) {
-            $filename = $baseName . '-' . (++$counter) . '.sql.gz';
-        }
-        $path = $dir . DIRECTORY_SEPARATOR . $filename;
-
-        $record = UpdateBackup::create([
-            'filename' => $filename,
-            'bytes' => 0,
-            'sha256' => str_repeat('0', 64),
-            'version_from' => (string) config('coin-system.version', '0.1.0'),
-            'version_to' => $versionTo,
-            'status' => 'running',
-            'created_at' => now('UTC'),
-        ]);
-
+        $record = null;
+        $path = null;
         $defaultsFile = null;
         $tmpDump = null;
 
         try {
+            $tables = $this->coinTables();
+
+            if ($tables === []) {
+                return UpdateBackup::create([
+                    'filename' => 'no-coin-tables',
+                    'bytes' => 0,
+                    'sha256' => hash('sha256', ''),
+                    'version_from' => $versionFrom,
+                    'version_to' => $versionTo,
+                    'status' => 'ok',
+                    'created_at' => now('UTC'),
+                ]);
+            }
+
+            $this->guardDisk($tables);
+
+            $baseDir = storage_path('app/coin-system');
+            $this->ensurePrivateDirectory($baseDir, 'backup base directory');
+
+            $dir = $baseDir . DIRECTORY_SEPARATOR . 'backups';
+            $this->ensurePrivateDirectory($dir, 'backup directory');
+
+            $filename = 'coin-' . now('UTC')->format('Ymd-His') . '-' . substr(bin2hex(random_bytes(3)), 0, 6) . '.sql.gz';
+            $path = $dir . DIRECTORY_SEPARATOR . $filename;
+
+            $record = UpdateBackup::create([
+                'filename' => $filename,
+                'bytes' => 0,
+                'sha256' => str_repeat('0', 64),
+                'version_from' => $versionFrom,
+                'version_to' => $versionTo,
+                'status' => 'running',
+                'created_at' => now('UTC'),
+            ]);
+
             $tmpDump = tempnam(sys_get_temp_dir(), 'coin-dump-');
+
             if ($tmpDump === false) {
                 throw new RuntimeException('Could not create a temporary dump file.');
             }
+
+            $this->restrictFile($tmpDump, 'temporary database dump');
 
             [$defaultsFile, $args] = $this->buildCommand($tables, $tmpDump);
 
@@ -80,7 +80,7 @@ class DatabaseBackupService
 
             $process->run(function (string $type, string $buffer) use ($tmpDump, &$stderr): void {
                 if ($type === Process::OUT) {
-                    if (File::append($tmpDump, $buffer) === false) {
+                    if (file_put_contents($tmpDump, $buffer, FILE_APPEND) === false) {
                         throw new RuntimeException('Could not write database dump output to temporary file.');
                     }
                 } else {
@@ -88,17 +88,17 @@ class DatabaseBackupService
                 }
             });
 
-            if (! $process->isSuccessful() || ! File::exists($tmpDump) || filesize($tmpDump) === 0) {
-                throw new RuntimeException('Database dump failed (exit ' . $process->getExitCode() . '): ' . trim($stderr));
+            if (! $process->isSuccessful() || ! is_file($tmpDump) || filesize($tmpDump) === 0) {
+                throw new RuntimeException('Database dump failed (exit ' . $process->getExitCode() . '): ' . mb_substr(trim($stderr), 0, 500));
             }
 
-            $contents = File::get($tmpDump);
-            if (! str_contains($contents, 'CREATE TABLE `coin_')) {
+            $contents = file_get_contents($tmpDump);
+            if (! str_contains((string) $contents, 'CREATE TABLE `coin_')) {
                 throw new RuntimeException('Dump does not contain coin tables.');
             }
 
             $this->gzip($tmpDump, $path);
-            $this->privateDisk($dir)->setVisibility($filename, 'private');
+
             $bytes = filesize($path);
             $sha = hash_file('sha256', $path);
 
@@ -116,20 +116,42 @@ class DatabaseBackupService
 
             return $record;
         } catch (\Throwable $exception) {
-            Log::error('Coin backup failed: ' . $exception->getMessage());
-            $record->forceFill(['status' => 'failed', 'error' => $exception->getMessage()])->save();
+            $error = mb_substr($exception->getMessage(), 0, 1000);
+            Log::error('Coin backup failed: ' . $error);
 
-            if (File::exists($path) && ! File::delete($path)) {
-                Log::warning('Coin backup could not remove incomplete backup file: ' . $filename);
+            if ($record !== null) {
+                $record->forceFill(['status' => 'failed', 'error' => $error])->save();
+            } else {
+                try {
+                    if (Schema::hasTable('coin_update_backups')) {
+                        UpdateBackup::create([
+                            'filename' => 'failed-backup',
+                            'bytes' => 0,
+                            'sha256' => str_repeat('0', 64),
+                            'version_from' => $versionFrom,
+                            'version_to' => $versionTo,
+                            'status' => 'failed',
+                            'error' => $error,
+                            'created_at' => now('UTC'),
+                        ]);
+                    }
+                } catch (\Throwable) {
+                    // Database may be unavailable; the original failure is logged above.
+                }
             }
 
-            throw $exception instanceof RuntimeException ? $exception : new RuntimeException($exception->getMessage(), 0, $exception);
+            if ($path !== null) {
+                $this->deleteTemporaryFile($path, 'incomplete backup archive');
+            }
+
+            throw $exception instanceof RuntimeException ? $exception : new RuntimeException($error, 0, $exception);
         } finally {
             if ($defaultsFile !== null) {
-                $this->deleteTemporaryFile($defaultsFile, 'database client configuration');
+                $this->deleteTemporaryFile($defaultsFile, 'temporary database credentials file');
             }
+
             if ($tmpDump !== null) {
-                $this->deleteTemporaryFile($tmpDump, 'database dump');
+                $this->deleteTemporaryFile($tmpDump, 'temporary database dump');
             }
         }
     }
@@ -147,8 +169,28 @@ class DatabaseBackupService
         return array_map(fn ($row): string => (string) array_values((array) $row)[0], $rows);
     }
 
+    protected function ensurePrivateDirectory(string $path, string $label = 'directory'): void
+    {
+        BackupFileSecurity::ensurePrivateDirectory($path, $label);
+    }
+
+    protected function restrictFile(string $path, string $label = 'file'): void
+    {
+        BackupFileSecurity::restrictFile($path, $label);
+    }
+
+    protected function writePrivateFile(string $path, string $contents, string $label = 'file'): void
+    {
+        BackupFileSecurity::writePrivateFile($path, $contents, $label);
+    }
+
+    protected function deleteTemporaryFile(string $path, string $label = 'temporary file'): bool
+    {
+        return BackupFileSecurity::removeFile($path, $label);
+    }
+
     /** @return array{0: ?string, 1: string[]} */
-    private function buildCommand(array $tables, string $tmpDump): array
+    protected function buildCommand(array $tables, string $tmpDump): array
     {
         $binary = (new ExecutableFinder())->find('mariadb-dump') ?? (new ExecutableFinder())->find('mysqldump');
 
@@ -169,22 +211,17 @@ class DatabaseBackupService
         }
 
         $defaultsFile = tempnam(sys_get_temp_dir(), 'coin-my-');
+
         if ($defaultsFile === false) {
-            throw new RuntimeException('Could not create temporary database client configuration file.');
+            throw new RuntimeException('Could not create a temporary credentials file.');
         }
 
         try {
-            $this->privateDisk(dirname($defaultsFile))->put(
-                basename($defaultsFile),
-                $defaults,
-                ['visibility' => 'private']
-            );
+            $this->restrictFile($defaultsFile, 'temporary database credentials file');
+            $this->writePrivateFile($defaultsFile, $defaults, 'temporary database credentials file');
         } catch (\Throwable $exception) {
-            $this->deleteTemporaryFile($defaultsFile, 'database client configuration');
-
-            throw $exception instanceof RuntimeException
-                ? $exception
-                : new RuntimeException('Could not write database client configuration: ' . $exception->getMessage(), 0, $exception);
+            $this->deleteTemporaryFile($defaultsFile, 'temporary database credentials file');
+            throw $exception;
         }
 
         $args = [
@@ -196,49 +233,76 @@ class DatabaseBackupService
             '--no-tablespaces',
             '--hex-blob',
             '--default-character-set=utf8mb4',
-            (string) $connection['database'],
+            (string) ($connection['database'] ?? ''),
             ...$tables,
         ];
 
         return [$defaultsFile, $args];
     }
 
-    private function gzip(string $source, string $target): void
+    protected function gzip(string $source, string $target): void
     {
-        $in = fopen($source, 'rb');
-        $out = gzopen($target, 'wb9');
+        $temporaryTarget = tempnam(dirname($target), '.coin-archive-');
 
-        if (! $in || ! $out) {
-            if (is_resource($in)) {
-                fclose($in);
-            }
-            if (is_resource($out)) {
-                gzclose($out);
-            }
-
-            throw new RuntimeException('Could not open backup streams.');
+        if ($temporaryTarget === false) {
+            throw new RuntimeException('Could not create temporary backup archive.');
         }
 
         try {
-            while (! feof($in)) {
-                $chunk = fread($in, 1024 * 1024);
-                if ($chunk === false) {
-                    throw new RuntimeException('Could not read temporary database dump.');
+            $this->restrictFile($temporaryTarget, 'temporary backup archive');
+
+            $in = fopen($source, 'rb');
+            $out = gzopen($temporaryTarget, 'wb9');
+
+            if (! $in || ! $out) {
+                if (is_resource($in)) {
+                    fclose($in);
                 }
-                if ($chunk === '') {
-                    continue;
+                if (is_resource($out)) {
+                    gzclose($out);
                 }
-                if (gzwrite($out, $chunk) === false) {
-                    throw new RuntimeException('Could not write compressed backup file.');
-                }
+
+                throw new RuntimeException('Could not open backup streams.');
             }
-        } finally {
-            fclose($in);
-            gzclose($out);
+
+            try {
+                while (! feof($in)) {
+                    $chunk = fread($in, 1024 * 1024);
+                    if ($chunk === false) {
+                        throw new RuntimeException('Could not read temporary database dump.');
+                    }
+                    if ($chunk === '') {
+                        continue;
+                    }
+                    if (gzwrite($out, $chunk) === false) {
+                        throw new RuntimeException('Could not write compressed backup file.');
+                    }
+                }
+            } finally {
+                fclose($in);
+                gzclose($out);
+            }
+
+            $this->restrictFile($temporaryTarget, 'temporary backup archive');
+
+            if (file_exists($target)) {
+                throw new RuntimeException('Backup target already exists.');
+            }
+
+            if (! rename($temporaryTarget, $target)) {
+                throw new RuntimeException('Could not move completed backup archive into place.');
+            }
+
+            $this->restrictFile($target, 'backup archive');
+        } catch (\Throwable $exception) {
+            $this->deleteTemporaryFile($temporaryTarget, 'temporary backup archive');
+            $this->deleteTemporaryFile($target, 'incomplete backup archive');
+
+            throw $exception;
         }
     }
 
-    private function guardDisk(array $tables): void
+    protected function guardDisk(array $tables): void
     {
         $size = 0;
         foreach ($tables as $table) {
@@ -254,7 +318,7 @@ class DatabaseBackupService
         }
     }
 
-    private function prune(int $keepFiles, int $keepDays, int $maxBytes): void
+    protected function prune(int $keepFiles, int $keepDays, int $maxBytes): void
     {
         $backups = UpdateBackup::query()->where('status', 'ok')->orderByDesc('id')->get();
         $total = 0;
@@ -270,38 +334,12 @@ class DatabaseBackupService
             $tooLarge = $total > $maxBytes && $kept > 1;
 
             if ($tooOld || $tooMany || $tooLarge) {
-                if (File::exists($path) && ! File::delete($path)) {
-                    Log::warning('Coin backup cleanup could not delete ' . $filename . '; keeping backup record.');
-
+                if (is_file($path) && ! $this->deleteTemporaryFile($path, 'expired backup archive')) {
                     continue;
                 }
+
                 $backup->delete();
             }
         }
-    }
-
-    private function deleteTemporaryFile(string $path, string $label): void
-    {
-        if (! File::exists($path)) {
-            return;
-        }
-
-        if (! File::delete($path)) {
-            Log::warning('Coin backup could not remove temporary ' . $label . ' file.');
-        }
-    }
-
-    private function privateDisk(string $root): FilesystemContract
-    {
-        return Storage::build([
-            'driver' => 'local',
-            'root' => $root,
-            'visibility' => 'private',
-            'throw' => true,
-            'permissions' => [
-                'file' => ['public' => 0644, 'private' => 0600],
-                'dir' => ['public' => 0755, 'private' => 0700],
-            ],
-        ]);
     }
 }

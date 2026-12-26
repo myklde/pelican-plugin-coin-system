@@ -9,6 +9,7 @@ use CoinSystem\Models\LedgerEntry;
 use CoinSystem\Services\Ledger\TransactionFeedService;
 use CoinSystem\Services\Settings\SettingsRepository;
 use CoinSystem\Support\Micros;
+use CoinSystem\Support\Permissions;
 use CoinSystem\Support\TransactionLabels;
 use Filament\Pages\Page;
 
@@ -29,6 +30,11 @@ class CoinTransactions extends Page
     protected static ?int $navigationSort = 3;
 
     protected string $view = 'coin-system::admin.transactions';
+
+    protected static function coinPermission(): string
+    {
+        return Permissions::LEDGER_VIEW_LIST;
+    }
 
     public string $userId = '';
 

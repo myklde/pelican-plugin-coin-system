@@ -21,7 +21,7 @@
 
     <x-filament::section>
         <x-slot name="heading">🤖 Discord Notifications</x-slot>
-        <x-slot name="description">Optional admin-only notifications for new Paysafecard top-up requests. The Paysafecard PIN is never sent to Discord.</x-slot>
+        <x-slot name="description">Optional admin-only notifications for new manual coin top-up requests. No payment credentials or user messages are sent to Discord.</x-slot>
 
         <div class="coin-admin-grid">
             <label class="coin-admin-field">
@@ -44,8 +44,8 @@
         </div>
 
         <div class="coin-admin-actions">
-            <button type="button" wire:click="save" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.55rem .9rem;border-radius:.45rem;background:rgba(34,197,94,.16);font-weight:600;">Save Discord settings</button>
-            <button type="button" wire:click="testConnection" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.55rem .9rem;border-radius:.45rem;background:rgba(59,130,246,.16);font-weight:600;">🔌 Test Discord Connection</button>
+            @if($canUpdate)<button type="button" wire:click="save" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.55rem .9rem;border-radius:.45rem;background:rgba(34,197,94,.16);font-weight:600;">Save Discord settings</button>@endif
+            @if($canUpdate)<button type="button" wire:click="testConnection" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.55rem .9rem;border-radius:.45rem;background:rgba(59,130,246,.16);font-weight:600;">🔌 Test Discord Connection</button>@endif
             <span class="coin-admin-muted" style="align-self:center;">The test sends one harmless test message to the configured channel.</span>
         </div>
 
@@ -71,8 +71,8 @@
         <x-filament::section>
             <x-slot name="heading">Security and delivery</x-slot>
             <div class="coin-admin-muted" style="line-height:1.7;">
-                <p>The bot token is encrypted at rest and never written to normal logs. Discord only receives the request ID, username, payment amount, coin amount and creation time.</p>
-                <p>The Paysafecard PIN, code fragments and masked code fragments are never sent to Discord. A Discord outage never blocks or rolls back a top-up request; failed notifications are recorded on the request and retried by the queue.</p>
+                <p>The bot token is encrypted at rest and never written to normal logs. Discord only receives the request ID, username, requested and credited coin amounts, status and creation time.</p>
+                <p>Payment credentials and user messages are never sent to Discord. A Discord outage never blocks or rolls back a top-up request; failed notifications are recorded on the request and retried by the queue.</p>
                 <p>Status changes edit the original Discord message in place. No additional message is created and no extra permission beyond Send Messages and Embed Links is required.</p>
             </div>
         </x-filament::section>

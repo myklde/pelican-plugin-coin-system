@@ -52,6 +52,14 @@ class CoinSystemSeeder extends Seeder
         );
 
         app(SettingsRepository::class)->forget();
+
+        try {
+            if (class_exists(\Spatie\Permission\PermissionRegistrar::class)) {
+                app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+            }
+        } catch (\Throwable) {
+            // Cache clearing is best effort.
+        }
     }
 
     private function seedSettings(): void
@@ -64,7 +72,7 @@ class CoinSystemSeeder extends Seeder
             'currency.name' => ['Coins', 'string'],
             'currency.symbol' => ['🪙', 'string'],
             'currency.decimals' => [2, 'int'],
-            'billing.enabled' => [true, 'bool'],
+            'billing.enabled' => [false, 'bool'],
             'billing.maintenance' => [false, 'bool'],
             'billing.paused' => [false, 'bool'],
             'billing.grace_minutes' => [0, 'int'],
@@ -79,20 +87,8 @@ class CoinSystemSeeder extends Seeder
             'billing.health_retention_days' => [30, 'int'],
             'billing.gap_retention_days' => [180, 'int'],
             'billing.sample_retention_days' => [7, 'int'],
-            'topup.currency_symbol' => ['€', 'string'],
-            'topup.min_eur_cents' => [500, 'int'],
-            'topup.max_eur_cents' => [100000, 'int'],
-            'topup.rate_micros_per_eur_cent' => [1000000, 'int'],
-            'topup.quote_ttl_hours' => [24, 'int'],
-            'topup.methods' => [
-                [
-                    'paysafecard' => ['label' => 'Paysafecard', 'enabled' => true],
-                    'steam' => ['label' => 'Steam Gift Card', 'enabled' => true],
-                ],
-                'json',
-            ],
-            'topup.instructions' => ['Enter your Paysafecard PIN or Steam Gift Card code with the request. An administrator will verify it manually before coins are credited.', 'string'],
             'topup.discord_url' => ['', 'string'],
+            'topup.information' => ['', 'string'],
             'discord.enabled' => [false, 'bool'],
             'discord.guild_id' => ['', 'string'],
             'discord.channel_id' => ['', 'string'],
@@ -113,29 +109,6 @@ class CoinSystemSeeder extends Seeder
             );
         }
 
-        // Existing installations may predate Paysafecard or Steam Gift Card.
-        // Keep historical method keys but ensure both current labels exist.
-        $settings = app(SettingsRepository::class);
-        $settings->forget();
-        $methods = $settings->get('topup.methods', []);
-
-        if (is_array($methods)) {
-            $changed = false;
-
-            if (! isset($methods['paysafecard'])) {
-                $methods['paysafecard'] = ['label' => 'Paysafecard', 'enabled' => true];
-                $changed = true;
-            }
-
-            if (! isset($methods['steam'])) {
-                $methods['steam'] = ['label' => 'Steam Gift Card', 'enabled' => true];
-                $changed = true;
-            }
-
-            if ($changed) {
-                $settings->set('topup.methods', $methods, 'json');
-            }
-        }
     }
 
     private function seedDefaultTariff(): void

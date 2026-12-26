@@ -12,6 +12,7 @@ use CoinSystem\Models\TariffPrice;
 use CoinSystem\Services\Audit\AuditLogger;
 use CoinSystem\Services\Settings\SettingsRepository;
 use CoinSystem\Support\CoinPrice;
+use CoinSystem\Support\Permissions;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use InvalidArgumentException;
@@ -35,6 +36,16 @@ class CoinPricing extends Page
     protected static ?int $navigationSort = 5;
 
     protected string $view = 'coin-system::admin.pricing';
+
+    protected static function coinPermission(): string
+    {
+        return Permissions::PRICING_VIEW;
+    }
+
+    private function authorizeUpdate(): void
+    {
+        abort_unless(Permissions::allows(auth()->user(), Permissions::PRICING_UPDATE), 403, 'Insufficient permissions.');
+    }
 
     public string $tariffId = '';
 
@@ -113,6 +124,7 @@ class CoinPricing extends Page
 
     public function savePrices(): void
     {
+        $this->authorizeUpdate();
         $tariff = Tariff::query()->find((int) $this->tariffId);
         if (! $tariff) {
             Notification::make()->danger()->title('Tariff not found')->send();
@@ -176,6 +188,7 @@ class CoinPricing extends Page
 
     public function createTariff(): void
     {
+        $this->authorizeUpdate();
         $name = trim($this->newTariffName);
         if ($name === '') {
             Notification::make()->danger()->title('Name required')->send();
@@ -191,6 +204,7 @@ class CoinPricing extends Page
 
     public function assignTariff(): void
     {
+        $this->authorizeUpdate();
         $server = Server::query()->find((int) $this->serverId);
         $tariff = Tariff::query()->find((int) $this->assignTariffId);
 
@@ -207,6 +221,7 @@ class CoinPricing extends Page
 
     public function removeTariff(): void
     {
+        $this->authorizeUpdate();
         $server = Server::query()->find((int) $this->serverId);
         if ($server) {
             ServerTariff::query()->where('server_id', $server->id)->delete();
@@ -229,6 +244,7 @@ class CoinPricing extends Page
             // Price history keeps up to 10 decimals: 20 uC is 0.00002 coins.
             'pricePico' => fn (TariffPrice $price, string $component): int => $this->pricePico($price, $component),
             'formatPrice' => fn (int $pico): string => CoinPrice::formatCoins($pico, 2, CoinPrice::MAX_DECIMALS) . ' ' . $symbol,
+            'canUpdate' => Permissions::allows(auth()->user(), Permissions::PRICING_UPDATE),
         ];
     }
 }

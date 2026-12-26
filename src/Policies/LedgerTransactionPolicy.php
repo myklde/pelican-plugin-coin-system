@@ -2,11 +2,34 @@
 
 namespace CoinSystem\Policies;
 
-use App\Policies\DefaultAdminPolicies;
+use App\Models\User;
+use CoinSystem\Support\Permissions;
+use Illuminate\Database\Eloquent\Model;
 
 class LedgerTransactionPolicy
 {
-    use DefaultAdminPolicies;
+    public function viewAny(User $user): bool
+    {
+        return Permissions::allows($user, Permissions::LEDGER_VIEW_LIST);
+    }
 
-    protected string $modelName = 'coinLedgerTransaction';
+    public function view(User $user, Model $model): bool
+    {
+        return Permissions::allows($user, Permissions::LEDGER_VIEW);
+    }
+
+    public function create(User $user): bool
+    {
+        return false;
+    }
+
+    public function update(User $user, Model $model): bool
+    {
+        return false;
+    }
+
+    public function delete(User $user, Model $model): bool
+    {
+        return false;
+    }
 }

@@ -88,7 +88,7 @@ class SuspensionManager
      */
     public function autoUnlockForUser(int $userId): int
     {
-        if (! $this->autoUnlockEnabled()) {
+        if (! $this->settings->bool('billing.enabled', false) || ! $this->autoUnlockEnabled()) {
             return 0;
         }
 
@@ -113,7 +113,7 @@ class SuspensionManager
     /** @return array{checked:int,unlocked:int,skipped:int,errors:int} */
     public function autoUnlockAll(): array
     {
-        if (! $this->autoUnlockEnabled()) {
+        if (! $this->settings->bool('billing.enabled', false) || ! $this->autoUnlockEnabled()) {
             return ['checked' => 0, 'unlocked' => 0, 'skipped' => 0, 'errors' => 0];
         }
 
@@ -160,7 +160,7 @@ class SuspensionManager
             return false;
         }
 
-        if ($this->settings->bool('billing.maintenance', false) || $this->settings->bool('billing.paused', false) || ! $this->settings->bool('billing.enabled', true)) {
+        if (! $this->settings->bool('billing.enabled', false) || $this->settings->bool('billing.maintenance', false) || $this->settings->bool('billing.paused', false)) {
             return false;
         }
 
@@ -222,6 +222,10 @@ class SuspensionManager
     {
         $result = ['checked' => 0, 'unlocked' => 0, 'resuspended' => 0, 'manual_detected' => 0, 'errors' => 0];
 
+        if (! $this->settings->bool('billing.enabled', false)) {
+            return $result;
+        }
+
         $unlocked = $this->autoUnlockAll();
         $result['unlocked'] = $unlocked['unlocked'];
 
@@ -261,6 +265,10 @@ class SuspensionManager
 
     public function freezeWallet(\CoinSystem\Models\Wallet $wallet, ?int $actorId = null, string $reason = 'Wallet frozen'): int
     {
+        if (! $this->settings->bool('billing.enabled', false)) {
+            return 0;
+        }
+
         $suspended = 0;
 
         Server::query()

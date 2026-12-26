@@ -8,7 +8,6 @@ use CoinSystem\Services\Backup\SnapshotService;
 use CoinSystem\Services\Notifications\NotificationService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 
 class UpdateCommand extends Command
@@ -42,15 +41,29 @@ class UpdateCommand extends Command
             $this->info('Full snapshot created: ' . $snapshot['path']);
         } catch (\Throwable $exception) {
             report($exception);
-            $notifications->toAdmins(
-                'update_backup_failed',
-                'Coin update aborted',
-                'Full pre-update snapshot failed: ' . $exception->getMessage(),
-                'update_backup_failed:' . now('UTC')->timestamp
-            );
-            $this->error('Snapshot failed; update aborted: ' . $exception->getMessage());
+            $error = mb_substr($exception->getMessage(), 0, 220);
+            Log::warning('Coin-System full pre-update snapshot failed; update will continue.', ['error' => $error]);
 
-            return self::FAILURE;
+            try {
+                $notifications->toAdmins(
+                    'update_backup_failed',
+                    'Coin backup failed',
+                    'Full pre-update snapshot failed: ' . $error . ' The update will continue. Run coin:backup manually to create a database backup.',
+                    'update_backup_failed:update:' . now('UTC')->timestamp
+                );
+            } catch (\Throwable) {
+            }
+
+            $this->warn('Full snapshot failed; continuing update without a database backup: ' . $error);
+
+            try {
+                $snapshot = $snapshots->createCodeOnly('pre-update-code');
+                $this->info('Code-only rollback snapshot created: ' . $snapshot['path']);
+            } catch (\Throwable $codeException) {
+                report($codeException);
+                $snapshot = null;
+                $this->warn('Code-only rollback snapshot could not be created; continuing update without automatic rollback.');
+            }
         }
 
         try {
@@ -66,8 +79,12 @@ class UpdateCommand extends Command
                 || $after->status === PluginStatus::NotInstalled;
 
             if ($failed) {
-                $this->rollback($snapshot['path'], $notifications);
-                $this->error('Update failed; previous plugin code was restored from the snapshot.');
+                if ($snapshot !== null) {
+                    $this->rollback($snapshot['path'], $notifications, $snapshots);
+                    $this->error('Update failed; previous plugin code was restored from the snapshot.');
+                } else {
+                    $this->error('Update failed and no rollback snapshot was available.');
+                }
 
                 return self::FAILURE;
             }
@@ -86,25 +103,23 @@ class UpdateCommand extends Command
         } catch (\Throwable $exception) {
             report($exception);
             $this->error('Official update failed: ' . $exception->getMessage());
-            $this->rollback($snapshot['path'], $notifications);
+
+            if ($snapshot !== null) {
+                $this->rollback($snapshot['path'], $notifications, $snapshots);
+            } else {
+                $this->error('No rollback snapshot was available.');
+            }
 
             return self::FAILURE;
         }
     }
 
-    private function rollback(string $snapshotPath, NotificationService $notifications): void
+    private function rollback(string $snapshotPath, NotificationService $notifications, SnapshotService $snapshots): void
     {
-        $source = $snapshotPath . '/plugin';
         $target = plugin_path('coin-system');
 
         try {
-            if (! File::isDirectory($source)) {
-                throw new \RuntimeException('Snapshot plugin directory is missing.');
-            }
-
-            File::deleteDirectory($target);
-            File::ensureDirectoryExists(dirname($target), 0755);
-            File::copyDirectory($source, $target);
+            $snapshots->restorePluginSource($snapshotPath, $target);
 
             Artisan::call('p:plugin:install', ['id' => 'coin-system']);
             Artisan::call('optimize:clear');

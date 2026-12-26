@@ -5,12 +5,16 @@ namespace CoinSystem\Services\Billing;
 use App\Models\Server;
 use Carbon\CarbonInterface;
 use CoinSystem\Models\UsageSample;
+use CoinSystem\Services\Settings\SettingsRepository;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 
 class UsageSampleService
 {
-    public function __construct(private readonly NodeStateCollector $collector) {}
+    public function __construct(
+        private readonly NodeStateCollector $collector,
+        private readonly SettingsRepository $settings,
+    ) {}
 
     /**
      * Persist one point-in-time sample for every server on every node.
@@ -24,6 +28,17 @@ class UsageSampleService
     public function collect(CarbonInterface $slot, ?Collection $servers = null): array
     {
         $slot = $slot->copy()->utc()->startOfSecond();
+
+        if (! $this->settings->bool('billing.enabled', false)) {
+            return [
+                'status' => 'disabled',
+                'slot_at' => $slot->toIso8601String(),
+                'sampled' => 0,
+                'skipped' => 0,
+                'servers' => 0,
+            ];
+        }
+
         $now = now('UTC');
         $skew = abs($now->diffInSeconds($slot, false));
         $maxSkew = max(1, (int) config('coin-system.billing.sample_stale_seconds', 30));

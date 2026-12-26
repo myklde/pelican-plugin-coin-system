@@ -12,11 +12,11 @@
     </div>
 
     <div class="coin-admin-actions">
-        <button type="button" wire:click="runReconcile" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Reconcile</button>
-        <button type="button" wire:click="runBilling" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(59,130,246,.15);">Run billing now</button>
-        <button type="button" wire:click="runSample" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(168,85,247,.15);">Collect usage sample</button>
-        <button type="button" wire:click="runEnforce" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(245,158,11,.15);">Enforce</button>
-        <button type="button" wire:click="togglePause" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(239,68,68,.15);">{{ $paused ? 'Resume billing' : 'Pause billing' }}</button>
+        @if($canOperate)<button type="button" wire:click="runReconcile" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(34,197,94,.15);">Reconcile</button>@endif
+        @if($canOperate)<button type="button" wire:click="runBilling" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(59,130,246,.15);">Run billing now</button>@endif
+        @if($canOperate)<button type="button" wire:click="runSample" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(168,85,247,.15);">Collect usage sample</button>@endif
+        @if($canOperate)<button type="button" wire:click="runEnforce" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(245,158,11,.15);">Enforce</button>@endif
+        @if($canManageBilling)<button type="button" wire:click="togglePause" wire:loading.attr="disabled" wire:loading.class="coin-btn-loading" style="padding:.45rem .8rem;border-radius:.4rem;background:rgba(239,68,68,.15);">{{ $paused ? 'Resume billing' : 'Pause billing' }}</button>@endif
     </div>
 
     <x-filament::section>

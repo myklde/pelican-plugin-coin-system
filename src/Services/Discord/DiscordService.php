@@ -4,7 +4,6 @@ namespace CoinSystem\Services\Discord;
 
 use CoinSystem\Models\TopupRequest;
 use CoinSystem\Services\Settings\SettingsRepository;
-use CoinSystem\Services\Topups\TopupService;
 use CoinSystem\Support\Micros;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -97,7 +96,8 @@ class DiscordService
     }
 
     /**
-     * Send a new-top-up notification. The Paysafecard PIN is never included.
+     * Send a new manual top-up request notification. No payment credentials or
+     * user messages are included.
      *
      * @return array<string, mixed>
      */
@@ -209,12 +209,15 @@ class DiscordService
 
         $fields = [
             ['name' => '👤 User', 'value' => $request->user?->username ?? ('User #' . $request->user_id), 'inline' => true],
-            ['name' => '💳 Amount', 'value' => $this->formatPaymentAmount($request), 'inline' => true],
-            ['name' => '🪙 Coins', 'value' => Micros::format((int) $request->coins_micros, $decimals) . ' ' . $symbol, 'inline' => true],
+            ['name' => '🪙 Requested coins', 'value' => Micros::format($request->requestedMicros(), $decimals) . ' ' . $symbol, 'inline' => true],
             ['name' => '📊 Status', 'value' => $statusLabel, 'inline' => true],
             ['name' => '🆔 Request ID', 'value' => '#' . $request->id, 'inline' => true],
             ['name' => '📅 Created', 'value' => $request->created_at?->format('Y-m-d H:i') . ' UTC', 'inline' => true],
         ];
+
+        if ($request->creditedMicros() !== null && $request->creditedMicros() !== $request->requestedMicros()) {
+            $fields[] = ['name' => '✅ Credited coins', 'value' => Micros::format((int) $request->creditedMicros(), $decimals) . ' ' . $symbol, 'inline' => true];
+        }
 
         if ($processedBy !== null) {
             $fields[] = ['name' => '👮 Processed by', 'value' => $processedBy, 'inline' => true];
@@ -234,23 +237,11 @@ class DiscordService
                 'title' => '🪙 Coin Top-up Request #' . $request->id,
                 'color' => $this->statusColor($status),
                 'fields' => $fields,
-                'footer' => ['text' => 'Coin-System · Manual verification'],
+                'footer' => ['text' => 'Coin-System · Manual review'],
                 'timestamp' => ($request->reviewed_at ?? $request->created_at)?->toIso8601String(),
             ]],
             'allowed_mentions' => ['parse' => []],
         ];
-    }
-
-    private function paymentSymbol(TopupRequest $request): string
-    {
-        $symbol = trim((string) ($request->payment_currency_symbol ?? ''));
-
-        return $symbol !== '' ? $symbol : TopupService::DEFAULT_CURRENCY_SYMBOL;
-    }
-
-    private function formatPaymentAmount(TopupRequest $request): string
-    {
-        return number_format($request->amount_eur_cents / 100, 2, '.', ',') . ' ' . $this->paymentSymbol($request);
     }
 
     private function statusLabel(string $status): string

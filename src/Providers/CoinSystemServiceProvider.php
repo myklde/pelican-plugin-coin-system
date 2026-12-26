@@ -7,7 +7,6 @@ use App\Filament\Server\Pages\Console;
 use App\Jobs\Plugin\InstallPlugin;
 use App\Jobs\Plugin\UninstallPlugin;
 use App\Jobs\Plugin\UpdatePlugin;
-use App\Models\Role;
 use App\Models\Server;
 use App\Models\User;
 use CoinSystem\Filament\Server\Widgets\ServerCoinWidget;
@@ -15,11 +14,11 @@ use CoinSystem\Models\BillingState;
 use CoinSystem\Models\DeletedServer;
 use CoinSystem\Models\LedgerTransaction;
 use CoinSystem\Models\Wallet;
-use CoinSystem\Services\Backup\DatabaseBackupService;
+use CoinSystem\Services\Backup\UpdateBackupGuard;
 use CoinSystem\Services\Billing\BillingStateService;
-use CoinSystem\Services\Notifications\NotificationService;
 use CoinSystem\Policies\LedgerTransactionPolicy;
 use CoinSystem\Policies\WalletPolicy;
+use CoinSystem\Support\Permissions;
 use CoinSystem\Services\Signup\SignupGrantService;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Queue\Events\JobProcessing;
@@ -36,13 +35,7 @@ class CoinSystemServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(plugin_path('coin-system', 'config/coin-system.php'), 'coin-system');
 
         try {
-            if (class_exists(Role::class)) {
-                Role::registerCustomDefaultPermissions('coinWallet');
-                Role::registerCustomDefaultPermissions('coinLedgerTransaction');
-                Role::registerCustomPermissions([
-                    'coinWallet' => ['adjust', 'freeze', 'toggleTransfers'],
-                ]);
-            }
+            Permissions::register();
         } catch (\Throwable $exception) {
             report($exception);
         }
@@ -153,8 +146,17 @@ class CoinSystemServiceProvider extends ServiceProvider
 
             try {
                 $payload = $event->job->payload();
-                $command = unserialize($payload['data']['command'] ?? '');
-                $pluginId = $command->pluginId ?? null;
+                $serializedCommand = $payload['data']['command'] ?? null;
+
+                // Read the scalar pluginId from the serialized payload instead of
+                // unserializing it. This avoids object injection entirely. If the
+                // format changes, pluginId stays null and the listener backs up
+                // conservatively.
+                if (is_string($serializedCommand)
+                    && preg_match('/s:8:"pluginId";s:\d+:"([^"]*)";/', $serializedCommand, $matches) === 1
+                    && ($matches[1] ?? '') !== '') {
+                    $pluginId = $matches[1];
+                }
             } catch (\Throwable) {
                 // If the payload cannot be inspected, back up conservatively.
             }
@@ -163,21 +165,7 @@ class CoinSystemServiceProvider extends ServiceProvider
                 return;
             }
 
-            try {
-                app(DatabaseBackupService::class)->backup('job:' . $name);
-            } catch (\Throwable $exception) {
-                try {
-                    app(NotificationService::class)->toAdmins(
-                        'update_backup_failed',
-                        'Coin update aborted',
-                        'Backup failed before ' . class_basename($name) . ': ' . $exception->getMessage(),
-                        'update_backup_failed:' . now('UTC')->timestamp
-                    );
-                } catch (\Throwable) {
-                }
-
-                throw $exception;
-            }
+            app(UpdateBackupGuard::class)->attempt('job:' . class_basename($name), 'plugin update or uninstall');
         });
 
         Event::listen(CommandStarting::class, function (CommandStarting $event): void {
@@ -200,21 +188,7 @@ class CoinSystemServiceProvider extends ServiceProvider
                 return;
             }
 
-            try {
-                app(DatabaseBackupService::class)->backup('command:' . $event->command);
-            } catch (\Throwable $exception) {
-                try {
-                    app(NotificationService::class)->toAdmins(
-                        'update_backup_failed',
-                        'Coin update aborted',
-                        'Backup failed before ' . $event->command . ': ' . $exception->getMessage(),
-                        'update_backup_failed:' . now('UTC')->timestamp
-                    );
-                } catch (\Throwable) {
-                }
-
-                throw $exception;
-            }
+            app(UpdateBackupGuard::class)->attempt('command:' . $event->command, 'plugin update or uninstall');
         });
     }
 }

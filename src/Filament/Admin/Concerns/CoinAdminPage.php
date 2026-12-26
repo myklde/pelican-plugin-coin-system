@@ -2,12 +2,17 @@
 
 namespace CoinSystem\Filament\Admin\Concerns;
 
+use CoinSystem\Support\Permissions;
+
 trait CoinAdminPage
 {
+    protected static function coinPermission(): string
+    {
+        return Permissions::DASHBOARD_VIEW;
+    }
+
     public static function canAccess(): bool
     {
-        $user = auth()->user();
-
-        return $user !== null && ($user->isRootAdmin() || $user->can('viewList coinWallet'));
+        return Permissions::allows(auth()->user(), static::coinPermission());
     }
 }

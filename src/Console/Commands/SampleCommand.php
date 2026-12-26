@@ -4,6 +4,7 @@ namespace CoinSystem\Console\Commands;
 
 use Carbon\CarbonImmutable;
 use CoinSystem\Services\Billing\UsageSampleService;
+use CoinSystem\Services\Settings\SettingsRepository;
 use Illuminate\Console\Command;
 
 class SampleCommand extends Command
@@ -12,8 +13,18 @@ class SampleCommand extends Command
 
     protected $description = 'Collect one actual CPU, RAM and SSD usage sample from Wings.';
 
-    public function handle(UsageSampleService $service): int
+    public function handle(UsageSampleService $service, SettingsRepository $settings): int
     {
+        if (! $settings->bool('billing.enabled', false)) {
+            if ($this->option('json')) {
+                $this->line(json_encode(['status' => 'disabled']));
+            } else {
+                $this->line('Billing is disabled; usage sample skipped.');
+            }
+
+            return self::SUCCESS;
+        }
+
         $slot = $this->option('slot')
             ? CarbonImmutable::parse((string) $this->option('slot'), 'UTC')
             : now('UTC');

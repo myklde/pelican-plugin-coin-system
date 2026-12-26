@@ -2,7 +2,7 @@
     @include('coin-system::partials.action-ui')
     @if($maintenance)
         <div style="margin-bottom:1rem;padding:.75rem 1rem;border-radius:.5rem;background:rgba(245,158,11,.12);">
-            The Coin System is in maintenance mode. Billing, top-ups, and transfers are paused.
+            The Coin System is in maintenance mode. Server billing is paused.
         </div>
     @endif
 
@@ -76,9 +76,9 @@
                 <div style="display:flex;justify-content:space-between;gap:1rem;padding:.4rem 0;border-bottom:1px solid rgba(128,128,128,.15);">
                     <div>
                         <div style="font-weight:600;">#{{ $topup->id }} · {{ $formatRequestAmount($topup) }}</div>
-                        <div style="font-size:.75rem;opacity:.7;">{{ $format((int) $topup->coins_micros) }} · {{ $topup->method }}</div>
+                        <div style="font-size:.75rem;opacity:.7;">{{ $methodLabel($topup->method) }}</div>
                     </div>
-                    <div style="font-size:.8rem;">{{ $topup->status }}</div>
+                    <div style="font-size:.8rem;">{{ ucfirst($topup->status) }}</div>
                 </div>
             @empty
                 <p style="opacity:.7;">No top-ups.</p>

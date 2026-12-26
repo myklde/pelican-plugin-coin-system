@@ -7,6 +7,7 @@ use CoinSystem\Filament\Concerns\EnglishOnly;
 use CoinSystem\Services\Audit\AuditLogger;
 use CoinSystem\Services\Discord\DiscordService;
 use CoinSystem\Services\Settings\SettingsRepository;
+use CoinSystem\Support\Permissions;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\Crypt;
@@ -30,6 +31,16 @@ class CoinDiscord extends Page
 
     protected string $view = 'coin-system::admin.discord';
 
+    protected static function coinPermission(): string
+    {
+        return Permissions::DISCORD_VIEW;
+    }
+
+    private function authorizeUpdate(): void
+    {
+        abort_unless(Permissions::allows(auth()->user(), Permissions::DISCORD_UPDATE), 403, 'Insufficient permissions.');
+    }
+
     public string $guildId = '';
 
     public string $channelId = '';
@@ -44,6 +55,8 @@ class CoinDiscord extends Page
 
     public bool $testOk = false;
 
+    public bool $canUpdate = false;
+
     public function mount(): void
     {
         $settings = app(SettingsRepository::class);
@@ -51,10 +64,12 @@ class CoinDiscord extends Page
         $this->channelId = (string) $settings->get('discord.channel_id', '');
         $this->enabled = $settings->bool('discord.enabled', false);
         $this->hasToken = trim((string) $settings->get('discord.bot_token', '')) !== '';
+        $this->canUpdate = Permissions::allows(auth()->user(), Permissions::DISCORD_UPDATE);
     }
 
     public function save(AuditLogger $audit): void
     {
+        $this->authorizeUpdate();
         $settings = app(SettingsRepository::class);
         $guildId = trim($this->guildId);
         $channelId = trim($this->channelId);
@@ -121,6 +136,7 @@ class CoinDiscord extends Page
 
     public function testConnection(DiscordService $discord): void
     {
+        $this->authorizeUpdate();
         $token = trim($this->botToken);
 
         if ($token === '') {

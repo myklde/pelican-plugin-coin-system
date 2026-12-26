@@ -12,6 +12,7 @@ use CoinSystem\Models\UpdateBackup;
 use CoinSystem\Services\Audit\AuditLogger;
 use CoinSystem\Services\Ledger\LedgerService;
 use CoinSystem\Services\Settings\SettingsRepository;
+use CoinSystem\Support\Permissions;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\Artisan;
@@ -37,32 +38,52 @@ class CoinHealth extends Page
 
     protected string $view = 'coin-system::admin.health';
 
+    protected static function coinPermission(): string
+    {
+        return Permissions::HEALTH_VIEW;
+    }
+
+    private function authorizeOperate(): void
+    {
+        abort_unless(Permissions::allows(auth()->user(), Permissions::HEALTH_OPERATE), 403, 'Insufficient permissions.');
+    }
+
+    private function authorizeBillingSettings(): void
+    {
+        abort_unless(Permissions::allows(auth()->user(), Permissions::SETTINGS_UPDATE_BILLING), 403, 'Insufficient permissions.');
+    }
+
     public function runReconcile(): void
     {
+        $this->authorizeOperate();
         Artisan::call('coin:reconcile');
         Notification::make()->success()->title('Reconciliation completed successfully.')->body(trim(Artisan::output()))->send();
     }
 
     public function runBilling(): void
     {
+        $this->authorizeOperate();
         Artisan::call('coin:bill');
         Notification::make()->success()->title('Billing run completed successfully.')->body(trim(Artisan::output()))->send();
     }
 
     public function runSample(): void
     {
+        $this->authorizeOperate();
         Artisan::call('coin:sample');
         Notification::make()->success()->title('Usage sample collected successfully.')->body(trim(Artisan::output()))->send();
     }
 
     public function runEnforce(): void
     {
+        $this->authorizeOperate();
         Artisan::call('coin:enforce');
         Notification::make()->success()->title('Enforcement completed successfully.')->body(trim(Artisan::output()))->send();
     }
 
     public function togglePause(SettingsRepository $settings, AuditLogger $audit): void
     {
+        $this->authorizeBillingSettings();
         $paused = $settings->bool('billing.paused', false);
         $settings->set('billing.paused', ! $paused, 'bool', auth()->id());
         $audit->log('billing.pause_toggle', 'global', null, ['paused' => $paused], ['paused' => ! $paused], $paused ? 'Billing resumed' : 'Billing paused', auth()->id(), 'admin');
@@ -99,6 +120,9 @@ class CoinHealth extends Page
             'lastBackup' => $lastBackup,
             'audit' => AuditLog::query()->orderByDesc('id')->limit(100)->get(),
             'paused' => app(SettingsRepository::class)->bool('billing.paused', false),
+            'billingEnabled' => app(SettingsRepository::class)->bool('billing.enabled', false),
+            'canOperate' => Permissions::allows(auth()->user(), Permissions::HEALTH_OPERATE),
+            'canManageBilling' => Permissions::allows(auth()->user(), Permissions::SETTINGS_UPDATE_BILLING),
         ];
     }
 }

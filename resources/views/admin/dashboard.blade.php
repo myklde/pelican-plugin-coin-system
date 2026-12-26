@@ -2,10 +2,10 @@
     @include('coin-system::partials.admin-ui')
 
     <div class="coin-admin-grid">
-        <div class="coin-admin-card {{ $billingPaused ? 'coin-admin-card--warn' : 'coin-admin-card--accent' }}">
+        <div class="coin-admin-card {{ ! $billingEnabled ? 'coin-admin-card--danger' : ($billingPaused ? 'coin-admin-card--warn' : 'coin-admin-card--accent') }}">
             <div class="coin-admin-kicker">Billing state</div>
-            <div class="coin-admin-value">{{ $billingPaused ? 'Paused' : 'Running' }}</div>
-            <p>Last run: {{ $lastRun?->finished_at?->toDayDateTimeString() ?? 'never' }}</p>
+            <div class="coin-admin-value">{{ $billingState }}</div>
+            <p>{{ $billingEnabled ? 'Last run: ' . ($lastRun?->finished_at?->toDayDateTimeString() ?? 'never') : 'Enable billing in Settings to start charging servers.' }}</p>
             <div style="margin-top:.55rem;"><span class="coin-admin-badge {{ $lastRun?->status === 'ok' ? 'coin-admin-badge--ok' : 'coin-admin-badge--warn' }}">{{ $lastRun?->status ?? 'no run' }}</span></div>
         </div>
         <div class="coin-admin-card">
@@ -21,10 +21,7 @@
         <div class="coin-admin-card {{ $pendingTopups > 0 ? 'coin-admin-card--warn' : '' }}">
             <div class="coin-admin-kicker">Top-ups to review</div>
             <div class="coin-admin-value">{{ $pendingTopups }}</div>
-            <p>{{ $formatPayment($topupTotal) }} approved in total.</p>
-            @if($otherTopupTotals->isNotEmpty())
-                <p style="font-size:.72rem;opacity:.7;margin-top:.25rem;">Other recorded currencies: {{ $otherTopupTotals->map(fn (array $row): string => $formatPayment($row['total'], $row['symbol']))->implode(' · ') }}</p>
-            @endif
+            <p>{{ $format($topups) }} approved in total.</p>
         </div>
         <div class="coin-admin-card">
             <div class="coin-admin-kicker">Open claims</div>
