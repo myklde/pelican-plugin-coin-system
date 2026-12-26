@@ -87,9 +87,9 @@
         <x-slot name="description">Manual top-up requests are always available. Users request a coin quantity and an optional message; administrators review each request and credit coins manually. No payment credentials are collected.</x-slot>
         <div class="coin-admin-grid">
             <label class="coin-admin-field">
-                <span>Support link (optional)</span>
+                <span>Support URL (optional)</span>
                 <input class="coin-admin-input" type="text" wire:model="topupSupportUrl" placeholder="https://discord.gg/example" maxlength="500" @disabled(! $canUpdateGeneral)>
-                <small>Shown on the top-up page as an optional support link. Leave empty to hide it.</small>
+                <small>Shown on the top-up page as an optional support URL. Leave empty to hide it.</small>
                 @error('topupSupportUrl')
                     <small style="display:block;color:rgb(239,68,68);margin-top:.3rem;">{{ $message }}</small>
                 @enderror

@@ -27,6 +27,7 @@ class DatabaseBackupService
         $path = null;
         $defaultsFile = null;
         $tmpDump = null;
+        $outputStream = null;
 
         try {
             $tables = $this->coinTables();
@@ -51,6 +52,9 @@ class DatabaseBackupService
             $dir = $baseDir . DIRECTORY_SEPARATOR . 'backups';
             $this->ensurePrivateDirectory($dir, 'backup directory');
 
+            $tmpDir = $baseDir . DIRECTORY_SEPARATOR . 'tmp';
+            $this->ensurePrivateDirectory($tmpDir, 'temporary backup directory');
+
             $filename = 'coin-' . now('UTC')->format('Ymd-His') . '-' . substr(bin2hex(random_bytes(3)), 0, 6) . '.sql.gz';
             $path = $dir . DIRECTORY_SEPARATOR . $filename;
 
@@ -64,23 +68,23 @@ class DatabaseBackupService
                 'created_at' => now('UTC'),
             ]);
 
-            $tmpDump = tempnam(sys_get_temp_dir(), 'coin-dump-');
-
-            if ($tmpDump === false) {
-                throw new RuntimeException('Could not create a temporary dump file.');
-            }
-
-            $this->restrictFile($tmpDump, 'temporary database dump');
+            $tmpDump = $tmpDir . DIRECTORY_SEPARATOR . 'coin-dump-' . bin2hex(random_bytes(8)) . '.sql';
+            $this->restrictDirectory($tmpDir, 'temporary backup directory');
 
             [$defaultsFile, $args] = $this->buildCommand($tables, $tmpDump);
 
             $process = new Process($args);
             $process->setTimeout(600);
             $stderr = '';
+            $outputStream = fopen('php://temp/maxmemory:2097152', 'w+b');
 
-            $process->run(function (string $type, string $buffer) use ($tmpDump, &$stderr): void {
+            if ($outputStream === false) {
+                throw new RuntimeException('Could not create a temporary dump stream.');
+            }
+
+            $process->run(function (string $type, string $buffer) use ($outputStream, &$stderr): void {
                 if ($type === Process::OUT) {
-                    if (file_put_contents($tmpDump, $buffer, FILE_APPEND) === false) {
+                    if (fwrite($outputStream, $buffer) === false) {
                         throw new RuntimeException('Could not write database dump output to temporary file.');
                     }
                 } else {
@@ -88,12 +92,22 @@ class DatabaseBackupService
                 }
             });
 
-            if (! $process->isSuccessful() || ! is_file($tmpDump) || filesize($tmpDump) === 0) {
+            $dumpBytes = ftell($outputStream);
+
+            if (! $process->isSuccessful() || $dumpBytes === false || $dumpBytes === 0) {
                 throw new RuntimeException('Database dump failed (exit ' . $process->getExitCode() . '): ' . mb_substr(trim($stderr), 0, 500));
             }
 
-            $contents = file_get_contents($tmpDump);
-            if (! str_contains((string) $contents, 'CREATE TABLE `coin_')) {
+            if (! rewind($outputStream)) {
+                throw new RuntimeException('Could not prepare temporary database dump for storage.');
+            }
+
+            $this->writePrivateStream($tmpDump, $outputStream, 'temporary database dump');
+            fclose($outputStream);
+            $outputStream = null;
+
+            $contents = $this->readPrivateFile($tmpDump);
+            if (! str_contains($contents, 'CREATE TABLE `coin_')) {
                 throw new RuntimeException('Dump does not contain coin tables.');
             }
 
@@ -146,6 +160,10 @@ class DatabaseBackupService
 
             throw $exception instanceof RuntimeException ? $exception : new RuntimeException($error, 0, $exception);
         } finally {
+            if (is_resource($outputStream)) {
+                fclose($outputStream);
+            }
+
             if ($defaultsFile !== null) {
                 $this->deleteTemporaryFile($defaultsFile, 'temporary database credentials file');
             }
@@ -174,6 +192,11 @@ class DatabaseBackupService
         BackupFileSecurity::ensurePrivateDirectory($path, $label);
     }
 
+    protected function restrictDirectory(string $path, string $label = 'directory'): void
+    {
+        BackupFileSecurity::restrictDirectory($path, $label);
+    }
+
     protected function restrictFile(string $path, string $label = 'file'): void
     {
         BackupFileSecurity::restrictFile($path, $label);
@@ -182,6 +205,28 @@ class DatabaseBackupService
     protected function writePrivateFile(string $path, string $contents, string $label = 'file'): void
     {
         BackupFileSecurity::writePrivateFile($path, $contents, $label);
+    }
+
+    /** @param resource $stream */
+    protected function writePrivateStream(string $path, $stream, string $label = 'file'): void
+    {
+        BackupFileSecurity::writePrivateStream($path, $stream, $label);
+    }
+
+    protected function readPrivateFile(string $path): string
+    {
+        return BackupFileSecurity::readPrivateFile($path);
+    }
+
+    /** @return resource */
+    protected function readPrivateStream(string $path)
+    {
+        return BackupFileSecurity::readPrivateStream($path);
+    }
+
+    protected function movePrivateFile(string $source, string $target, string $label = 'file'): void
+    {
+        BackupFileSecurity::movePrivateFile($source, $target, $label);
     }
 
     protected function deleteTemporaryFile(string $path, string $label = 'temporary file'): bool
@@ -210,14 +255,11 @@ class DatabaseBackupService
             $defaults .= 'port=' . (int) ($connection['port'] ?? 3306) . "\n";
         }
 
-        $defaultsFile = tempnam(sys_get_temp_dir(), 'coin-my-');
-
-        if ($defaultsFile === false) {
-            throw new RuntimeException('Could not create a temporary credentials file.');
-        }
+        $tmpDir = storage_path('app/coin-system') . DIRECTORY_SEPARATOR . 'tmp';
+        $this->ensurePrivateDirectory($tmpDir, 'temporary backup directory');
+        $defaultsFile = $tmpDir . DIRECTORY_SEPARATOR . 'coin-my-' . bin2hex(random_bytes(8)) . '.cnf';
 
         try {
-            $this->restrictFile($defaultsFile, 'temporary database credentials file');
             $this->writePrivateFile($defaultsFile, $defaults, 'temporary database credentials file');
         } catch (\Throwable $exception) {
             $this->deleteTemporaryFile($defaultsFile, 'temporary database credentials file');
@@ -242,25 +284,17 @@ class DatabaseBackupService
 
     protected function gzip(string $source, string $target): void
     {
-        $temporaryTarget = tempnam(dirname($target), '.coin-archive-');
-
-        if ($temporaryTarget === false) {
-            throw new RuntimeException('Could not create temporary backup archive.');
-        }
+        $temporaryTarget = dirname($target) . DIRECTORY_SEPARATOR . '.coin-archive-' . bin2hex(random_bytes(8)) . '.tmp';
 
         try {
+            $this->writePrivateFile($temporaryTarget, '', 'temporary backup archive');
             $this->restrictFile($temporaryTarget, 'temporary backup archive');
 
-            $in = fopen($source, 'rb');
+            $in = $this->readPrivateStream($source);
             $out = gzopen($temporaryTarget, 'wb9');
 
-            if (! $in || ! $out) {
-                if (is_resource($in)) {
-                    fclose($in);
-                }
-                if (is_resource($out)) {
-                    gzclose($out);
-                }
+            if (! $out) {
+                fclose($in);
 
                 throw new RuntimeException('Could not open backup streams.');
             }
@@ -285,14 +319,11 @@ class DatabaseBackupService
 
             $this->restrictFile($temporaryTarget, 'temporary backup archive');
 
-            if (file_exists($target)) {
+            if (File::exists($target)) {
                 throw new RuntimeException('Backup target already exists.');
             }
 
-            if (! rename($temporaryTarget, $target)) {
-                throw new RuntimeException('Could not move completed backup archive into place.');
-            }
-
+            $this->movePrivateFile($temporaryTarget, $target, 'backup archive');
             $this->restrictFile($target, 'backup archive');
         } catch (\Throwable $exception) {
             $this->deleteTemporaryFile($temporaryTarget, 'temporary backup archive');

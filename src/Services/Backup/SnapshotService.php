@@ -392,6 +392,16 @@ class SnapshotService
         BackupFileSecurity::writePrivateFile($path, $contents, $label);
     }
 
+    protected function movePrivateFile(string $source, string $target, string $label = 'file'): void
+    {
+        BackupFileSecurity::movePrivateFile($source, $target, $label);
+    }
+
+    protected function setPublicFile(string $path, string $label = 'restored plugin file'): void
+    {
+        BackupFileSecurity::setPublicFile($path, $label);
+    }
+
     private function resolvePath(string $path): string
     {
         if (is_dir($path)) {
@@ -477,21 +487,18 @@ class SnapshotService
 
             if ($fileMode === 0600) {
                 $this->restrictFile($target, 'snapshot source file');
-            } elseif (! @chmod($target, $fileMode)) {
-                throw new RuntimeException('Could not set permissions on restored plugin file.');
+            } else {
+                $this->setPublicFile($target, 'restored plugin file');
             }
         }
     }
 
     private function zipDirectory(string $source, string $target): void
     {
-        $temporaryTarget = tempnam(dirname($target), '.coin-source-');
-
-        if ($temporaryTarget === false) {
-            throw new RuntimeException('Could not create temporary source archive.');
-        }
+        $temporaryTarget = dirname($target) . DIRECTORY_SEPARATOR . '.coin-source-' . bin2hex(random_bytes(8)) . '.tmp';
 
         try {
+            $this->writePrivateFile($temporaryTarget, '', 'temporary source archive');
             $this->restrictFile($temporaryTarget, 'temporary source archive');
 
             $zip = new ZipArchive();
@@ -520,20 +527,17 @@ class SnapshotService
 
             $this->restrictFile($temporaryTarget, 'temporary source archive');
 
-            if (file_exists($target)) {
+            if (File::exists($target)) {
                 throw new RuntimeException('Snapshot source archive already exists.');
             }
 
-            if (! rename($temporaryTarget, $target)) {
-                throw new RuntimeException('Could not move source archive into snapshot.');
-            }
-
+            $this->movePrivateFile($temporaryTarget, $target, 'snapshot source archive');
             $this->restrictFile($target, 'snapshot source archive');
         } catch (\Throwable $exception) {
-            if (file_exists($temporaryTarget)) {
+            if (File::exists($temporaryTarget)) {
                 BackupFileSecurity::removeFile($temporaryTarget, 'temporary source archive');
             }
-            if (file_exists($target)) {
+            if (File::exists($target)) {
                 BackupFileSecurity::removeFile($target, 'incomplete snapshot source archive');
             }
 
