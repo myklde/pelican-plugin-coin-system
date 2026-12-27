@@ -2,6 +2,24 @@
 
 All notable changes to Coin-System are documented in this file.
 
+## 2.2.16 - 2026-12-27
+
+Compiled Blade view cache invalidation fix for installs and upgrades.
+
+### Fixed
+- Clears only Coin-System's own compiled Blade views during plugin install/update (via the plugin seeder) and when the installed build fingerprint changes, so stale templates from older versions cannot survive ZIP timestamp preservation.
+- Prevents the legacy `$topupCurrencySymbol` compiled settings view from being reused after upgrading from Coin-System 2.2.5 or earlier without manual `optimize:clear`.
+- Keeps unrelated application compiled views, caches, customer data and billing behavior untouched; billing remains disabled by default.
+
+## 2.2.15 - 2026-12-27
+
+Admin settings view hotfix.
+
+### Fixed
+- Kept the admin settings page on the centralized `currency.symbol` setting and immutable config default, with explicit view data for the configured currency name, symbol and decimal places.
+- Added regression coverage rendering the full admin settings page, checking every settings section and verifying that the obsolete `$topupCurrencySymbol` variable is absent and all Blade variables are defined.
+- No schema, migration, billing, wallet, ledger or top-up data changes. Billing remains disabled by default.
+
 ## 2.2.14 - 2026-12-26
 
 Marketplace compliance fix for backup streaming.

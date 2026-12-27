@@ -8,6 +8,7 @@ use CoinSystem\Models\TariffPrice;
 use CoinSystem\Services\Ledger\WalletService;
 use CoinSystem\Services\Settings\SettingsRepository;
 use CoinSystem\Support\CoinPrice;
+use CoinSystem\Support\CompiledViews;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -52,6 +53,11 @@ class CoinSystemSeeder extends Seeder
         );
 
         app(SettingsRepository::class)->forget();
+
+        // Plugin archives keep their source timestamps. Clear only this plugin's
+        // compiled Blade views so a template from an older version cannot remain
+        // cached after an install or update.
+        CompiledViews::refresh();
 
         try {
             if (class_exists(\Spatie\Permission\PermissionRegistrar::class)) {

@@ -18,6 +18,7 @@ use CoinSystem\Services\Backup\UpdateBackupGuard;
 use CoinSystem\Services\Billing\BillingStateService;
 use CoinSystem\Policies\LedgerTransactionPolicy;
 use CoinSystem\Policies\WalletPolicy;
+use CoinSystem\Support\CompiledViews;
 use CoinSystem\Support\Permissions;
 use CoinSystem\Services\Signup\SignupGrantService;
 use Illuminate\Console\Events\CommandStarting;
@@ -93,8 +94,15 @@ class CoinSystemServiceProvider extends ServiceProvider
             $this->registerPluginLifecycleBackup();
 
             // The official updater replaces files in the running process; classes may be stale.
-            // Sync the recorded version after boot so the next request/command reflects the manifest.
+            // Clear only Coin-System's compiled views when the installed build changes, then
+            // sync the recorded version so the next request/command reflects the manifest.
             $this->app->booted(function (): void {
+                try {
+                    CompiledViews::ensureFresh();
+                } catch (\Throwable) {
+                    // Never break the panel because of a view-cache refresh.
+                }
+
                 try {
                     $manifest = plugin_path('coin-system', 'plugin.json');
 

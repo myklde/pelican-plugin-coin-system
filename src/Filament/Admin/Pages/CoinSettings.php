@@ -61,9 +61,10 @@ class CoinSettings extends Page
     public function mount(): void
     {
         $settings = app(SettingsRepository::class);
-        $this->currencyName = (string) $settings->get('currency.name', 'Coins');
-        $this->currencySymbol = (string) $settings->get('currency.symbol', '🪙');
-        $this->currencyDecimals = (string) $settings->int('currency.decimals', 2);
+        $currency = (array) config('coin-system.currency', []);
+        $this->currencyName = (string) $settings->get('currency.name', (string) ($currency['name'] ?? 'Coins'));
+        $this->currencySymbol = (string) $settings->get('currency.symbol', (string) ($currency['symbol'] ?? '🪙'));
+        $this->currencyDecimals = (string) $settings->int('currency.decimals', (int) ($currency['decimals'] ?? 2));
         $this->billingEnabled = $settings->bool('billing.enabled', false);
         $this->maintenance = $settings->bool('billing.maintenance', false);
         $this->paused = $settings->bool('billing.paused', false);
@@ -216,6 +217,9 @@ class CoinSettings extends Page
         $user = auth()->user();
 
         return [
+            'currencyName' => $this->currencyName,
+            'currencySymbol' => $this->currencySymbol,
+            'currencyDecimals' => $this->currencyDecimals,
             'canUpdateGeneral' => Permissions::allows($user, Permissions::SETTINGS_UPDATE_GENERAL),
             'canUpdateBilling' => Permissions::allows($user, Permissions::SETTINGS_UPDATE_BILLING),
         ];
